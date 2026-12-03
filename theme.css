@@ -1,0 +1,127 @@
+/*
+  【這個檔案做什麼】
+  所有 LIFF 頁面（統計 index.html、日記 diary.html、記帳管理 manage.html）共用的配色與字體。
+  要調色只改這個檔案；各頁面只用這裡的變數，不寫死顏色。
+  風格：米白紙感、墨褐色文字、低飽和的鼠尾草綠／灰藍／陶土／芥末黃；細線、小圓角、不用陰影。
+  依手機的淺色／深色設定自動切換（prefers-color-scheme）。
+
+  改了這個檔案後：三個頁面引用它的 ?v= 版本號都要一起加 1（GitHub Pages 會快取 10 分鐘），
+  頁尾版本號也要更新。
+
+  與規格色票不同的地方（為了文字對比至少 4.5:1）：
+  淺色的 --text-muted、--primary、--accent-text、熱力圖第 3 級；深色的熱力圖第 3 級。
+*/
+
+:root {
+  color-scheme: light;
+
+  /* ---- 基本色 ---- */
+  --bg: #F5F1E8;            /* 頁面背景 */
+  --surface: #FBF8F2;       /* 卡片背景 */
+  --border: #E4DDD0;        /* 邊框 */
+  --grid: #EAE4D8;          /* 清單分隔線、圖表格線 */
+  --chip: #EEE8DC;          /* 未選取的按鈕、小標籤底色 */
+  --text: #3B3631;          /* 主要文字 */
+  --text-2: #5C554E;        /* 次要文字（比 muted 深） */
+  --text-muted: #756C63;    /* 說明、日期等淡色文字（規格 #8A8178 對比不足） */
+
+  --primary: #5B7657;       /* 主色：選取中的按鈕、連結、主要按鈕（規格 #6F8A6B 對比不足） */
+  --on-primary: #FBF8F2;    /* 主色上的文字 */
+  --primary-soft: #E6ECE3;  /* 主色淡底（提示列、成功訊息） */
+
+  --accent: #C07A5A;        /* 強調：圖表選取中的長條 */
+  --accent-text: #9A5536;   /* 強調色文字（「未核銷」等小標籤） */
+  --accent-soft: #F5E9E0;   /* 強調色淡底 */
+
+  --danger: #A8503F;        /* 危險：刪除 */
+  --on-danger: #FBF8F2;
+  --warn-bg: #F4E9D6;       /* 注意訊息底色 */
+  --mark: #EAD9A8;          /* 搜尋字標亮 */
+  --overlay: rgba(43, 37, 31, 0.40);  /* 對話框、面板後面的遮罩 */
+
+  /* ---- 圖表分類色（依分類樹順序固定，同一分類各處同色）---- */
+  --s1: #7F9A7A;  /* 鼠尾草綠 */
+  --s2: #7A94A8;  /* 灰藍 */
+  --s3: #C48A6A;  /* 陶土 */
+  --s4: #C9A65A;  /* 芥末黃 */
+  --s5: #A68AA0;  /* 灰紫 */
+  --s6: #8C9A5B;  /* 苔綠 */
+  --s7: #C99A9A;  /* 霧粉 */
+  --s8: #9C8571;  /* 淺褐 */
+  --other: #A8A196;  /* 其他 */
+
+  /* ---- 日曆熱力圖：0 元＋4 級（茶色系），-ink 是格內日期數字 ---- */
+  --heat0: #EFE9DC; --heat0-ink: #3B3631;
+  --heat1: #E3D3B5; --heat1-ink: #3B3631;
+  --heat2: #CFB287; --heat2-ink: #3B3631;
+  --heat3: #B9966A; --heat3-ink: #2A2622;
+  --heat4: #7E5B3D; --heat4-ink: #FBF8F2;
+
+  /* ---- 形狀與字體 ---- */
+  --radius: 8px;         /* 卡片 */
+  --radius-sm: 6px;      /* 按鈕、輸入框 */
+  --font-sans: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  /* 標題用手機內建的襯線字（iPhone 宋體、Android 思源宋體），不連外部字型服務 */
+  --font-serif: "Songti TC", "Noto Serif TC", "Noto Serif CJK TC", "Source Han Serif TC", "PMingLiU", serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg: #1F1C19;
+    --surface: #2A2622;
+    --border: #3A352F;
+    --grid: #34302A;
+    --chip: #332E29;
+    --text: #EDE6DA;
+    --text-2: #CFC6B8;
+    --text-muted: #A39A8E;
+
+    --primary: #9DB596;
+    --on-primary: #1F1C19;
+    --primary-soft: #2C3529;
+
+    --accent: #D69A7C;
+    --accent-text: #E0A98C;
+    --accent-soft: #3A2E28;
+
+    --danger: #D98272;
+    --on-danger: #1F1C19;
+    --warn-bg: #3A3022;
+    --mark: #5C4A1F;
+    --overlay: rgba(0, 0, 0, 0.50);
+
+    --s1: #9DB596;
+    --s2: #98B0C2;
+    --s3: #D69A7C;
+    --s4: #D8BC7A;
+    --s5: #BFA5B9;
+    --s6: #A9B57A;
+    --s7: #D9AFAF;
+    --s8: #B8A28C;
+    --other: #7A7369;
+
+    --heat0: #2F2B26; --heat0-ink: #EDE6DA;
+    --heat1: #4A3F33; --heat1-ink: #EDE6DA;
+    --heat2: #6E5A44; --heat2-ink: #EDE6DA;
+    --heat3: #A88661; --heat3-ink: #1F1C19;
+    --heat4: #D2AE82; --heat4-ink: #1F1C19;
+  }
+}
+
+/* ---- 共用的基本樣式 ---- */
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  /* 數字等寬，金額上下對齊 */
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}

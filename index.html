@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>統計圖表</title>
 <!--
-  LIFF 統計儀表板（ADR 0014）。第 1～2 階段：篩選列、總覽、分類占比（含下鑽）、每月趨勢、成員分布、交易明細。
+  LIFF 統計儀表板（ADR 0014）。篩選列、總覽、分類占比（含下鑽）、日曆熱力圖（點日期看當天交易與日記）、
+  近 12 個月趨勢、交易明細（可依日期或金額排序）。
 
   這個檔案會公開在 GitHub Pages，只能放「不是祕密」的設定：
   - LIFF_ID：LIFF app 的 ID
@@ -15,51 +16,14 @@
 
   網址加 ?mock=1 會用假資料顯示畫面（不登入、不呼叫 API），給開發時在電腦上看版面。
 -->
+<link rel="stylesheet" href="theme.css?v=1">
 <style>
-  :root {
-    color-scheme: light;
-    --page: #f9f9f7;
-    --surface: #fcfcfb;
-    --text: #0b0b0b;
-    --text-2: #52514e;
-    --muted: #898781;
-    --grid: #e1e0d9;
-    --border: rgba(11, 11, 11, 0.10);
-    --accent: #06c755;
-    --accent-ink: #ffffff;
-    --danger: #d03b3b;
-    --chip: #f0efec;
-    --other: #b5b3ab;
-    --bar-dim: #b7d3f6;
-    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
-    --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      color-scheme: dark;
-      --page: #0d0d0d;
-      --surface: #1a1a19;
-      --text: #f0efec;
-      --text-2: #c3c2b7;
-      --muted: #898781;
-      --grid: #2c2c2a;
-      --border: rgba(255, 255, 255, 0.10);
-      --accent: #2bd46f;
-      --accent-ink: #0b0b0b;
-      --danger: #e66767;
-      --chip: #262624;
-      --other: #5d5c57;
-      --bar-dim: #184f95;
-      --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
-      --s5: #d55181; --s6: #0ca30c; --s7: #9085e9; --s8: #e66767;
-    }
-  }
+  /* 顏色、字體都在 theme.css（三個 LIFF 頁面共用）；這裡只用變數 */
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    background: var(--page);
+    background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
     font-size: 16px;
     line-height: 1.5;
     -webkit-tap-highlight-color: transparent;
@@ -69,7 +33,7 @@
   /* 篩選列（固定在頂端） */
   .filters {
     position: sticky; top: 0; z-index: 10;
-    background: var(--page);
+    background: var(--bg);
     padding: 12px 0 8px;
     border-bottom: 1px solid var(--border);
     margin-bottom: 12px;
@@ -79,43 +43,43 @@
   select, input[type="date"] {
     font: inherit; font-size: 15px; color: var(--text);
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 8px; min-width: 0;
+    border-radius: var(--radius-sm); padding: 6px 8px; min-width: 0;
   }
   select { flex: 1; }
-  .seg { display: inline-flex; background: var(--chip); border-radius: 8px; padding: 2px; flex-shrink: 0; }
+  .seg { display: inline-flex; background: var(--chip); border-radius: var(--radius-sm); padding: 2px; flex-shrink: 0; }
   .seg button, .chips button {
     font: inherit; font-size: 14px; border: none; background: transparent; color: var(--text-2);
-    padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+    padding: 6px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap;
   }
   .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .chips button { background: var(--chip); }
-  .chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .chips button { background: var(--chip); box-shadow: inset 0 0 0 1px transparent; }
+  .chips button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--primary); }
   .custom { display: none; gap: 6px; align-items: center; flex-wrap: wrap; }
   .custom.show { display: flex; }
   .custom input { flex: 1; }
   .btn {
-    font: inherit; font-size: 14px; border: none; border-radius: 8px;
-    background: var(--accent); color: var(--accent-ink); padding: 7px 12px; cursor: pointer;
+    font: inherit; font-size: 14px; border: none; border-radius: var(--radius-sm);
+    background: var(--primary); color: var(--on-primary); padding: 7px 12px; cursor: pointer;
   }
 
   .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius);
     padding: 16px;
     margin-bottom: 12px;
   }
-  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; color: var(--text-2); }
-  .muted { color: var(--muted); font-size: 13px; }
+  .card h2 { font-size: 16px; margin: 0 0 8px; color: var(--text); }
+  .muted { color: var(--text-muted); font-size: 13px; }
   .error { color: var(--danger); }
   .hero { font-size: 32px; font-weight: 700; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
   .stats { display: flex; gap: 16px; margin-top: 4px; color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }
   .warn { margin-top: 8px; font-size: 13px; color: var(--text-2); }
 
   .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; margin-bottom: 8px; }
-  .crumbs button { font: inherit; border: none; background: none; color: var(--accent); padding: 2px 0; cursor: pointer; }
-  .crumbs .sep { color: var(--muted); }
+  .crumbs button { font: inherit; border: none; background: none; color: var(--primary); padding: 2px 0; cursor: pointer; }
+  .crumbs .sep { color: var(--text-muted); }
   .crumbs .here { color: var(--text); font-weight: 600; }
 
   .donut-wrap { position: relative; width: 220px; height: 220px; margin: 4px auto 12px; }
@@ -135,37 +99,100 @@
   .rank li.click:active { background: var(--chip); }
   .sw { width: 12px; height: 12px; border-radius: 3px; }
   .rank .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rank .name .chev { color: var(--muted); margin-left: 4px; }
+  .rank .name .chev { color: var(--text-muted); margin-left: 4px; }
   .rank .amt { text-align: right; font-variant-numeric: tabular-nums; }
-  .rank .pct { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+  .rank .pct { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
   .bar { flex: 1; height: 4px; background: var(--grid); border-radius: 2px; overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: 2px; }
 
   .trend-wrap { position: relative; height: 200px; }
-  .members { list-style: none; margin: 0; padding: 0; }
-  .members li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 8px 0; border-top: 1px solid var(--grid); }
-  .members li:first-child { border-top: none; }
-  .members .amt { text-align: right; font-variant-numeric: tabular-nums; }
-  .members .pct { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
-  .unsettled { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--grid); display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+
+  /* 日曆熱力圖 */
+  .cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .cal-head h2 { margin: 0; }
+  .cal-nav { display: flex; align-items: center; gap: 4px; }
+  .cal-nav button {
+    font: inherit; font-size: 18px; line-height: 1; border: none; background: none; color: var(--text-2);
+    width: 32px; height: 32px; border-radius: 6px; cursor: pointer;
+  }
+  .cal-nav button:disabled { color: var(--grid); cursor: default; }
+  .cal-nav .ym { font-size: 14px; color: var(--text); font-variant-numeric: tabular-nums; min-width: 84px; text-align: center; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+  .cal .wd { text-align: center; font-size: 11px; color: var(--text-muted); padding-bottom: 2px; }
+  .cal .day {
+    position: relative; aspect-ratio: 1 / 1; border-radius: 6px; border: none; padding: 0;
+    font: inherit; font-size: 12px; font-variant-numeric: tabular-nums;
+    background: var(--heat0); color: var(--heat0-ink); cursor: default;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cal .day.blank { background: transparent; }
+  .cal .day.l1 { background: var(--heat1); color: var(--heat1-ink); }
+  .cal .day.l2 { background: var(--heat2); color: var(--heat2-ink); }
+  .cal .day.l3 { background: var(--heat3); color: var(--heat3-ink); }
+  .cal .day.l4 { background: var(--heat4); color: var(--heat4-ink); }
+  .cal .day.click { cursor: pointer; }
+  .cal .day.click:active { opacity: .75; }
+  .cal .day.future { opacity: .35; }
+  .cal .day.today { box-shadow: inset 0 0 0 2px var(--text); }
+  .cal .day .dot {
+    position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%;
+    background: currentColor;
+  }
+  .legend { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+  .legend .scale { display: inline-flex; align-items: center; gap: 3px; }
+  .legend .scale i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .legend .dotkey::before { content: "●"; font-size: 9px; margin-right: 4px; vertical-align: 1px; }
+
+  /* 點日期滑出的面板 */
+  .sheet-mask { position: fixed; inset: 0; background: var(--overlay); z-index: 50; opacity: 0; transition: opacity .2s; }
+  .sheet-mask.show { opacity: 1; }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 51;
+    max-width: 560px; margin: 0 auto; max-height: 80vh; overflow-y: auto;
+    background: var(--surface); border-radius: 10px 10px 0 0; border: 1px solid var(--border);
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    transform: translateY(100%); transition: transform .22s ease-out;
+  }
+  .sheet.show { transform: translateY(0); }
+  .sheet .grip { width: 36px; height: 4px; border-radius: 2px; background: var(--grid); margin: 0 auto 10px; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .sheet-head h3 { margin: 0; font-size: 17px; }
+  .sheet-close { font: inherit; border: none; background: none; color: var(--text-muted); font-size: 20px; cursor: pointer; padding: 0 4px; }
+  .sheet h4 { font-size: 14px; color: var(--text-2); margin: 14px 0 4px; }
+  .diaries { list-style: none; margin: 0; padding: 0; }
+  .diaries li { padding: 10px 0; border-top: 1px solid var(--grid); }
+  .diaries li:first-child { border-top: none; }
+  .diaries .who { font-size: 12px; color: var(--text-muted); }
+  .diaries .text {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    white-space: pre-wrap; font-size: 14px;
+  }
+  a.rowlink { color: inherit; text-decoration: none; display: block; }
+
+  /* 明細的排序切換與名次 */
+  .seg.sm button { font-size: 13px; padding: 3px 10px; }
+  .txs li.ranked .no { grid-row: 1 / 3; align-self: center; text-align: center; font-weight: 700; color: var(--text-2); font-variant-numeric: tabular-nums; }
 
   .txs { list-style: none; margin: 0; padding: 0; }
   .txs li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--grid); }
+  .txs li.ranked { grid-template-columns: 22px 1fr auto; }
   .txs li:first-child { border-top: none; }
+  .txs li.click { cursor: pointer; }
+  .txs li.click:active { background: var(--chip); }
   .txs .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .txs .amt { text-align: right; font-variant-numeric: tabular-nums; }
-  .txs .meta { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .txs .sub { text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--text-2); margin-left: 4px; }
+  .txs .meta { color: var(--text-muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .txs .sub { text-align: right; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); margin-left: 4px; }
   .more { width: 100%; margin-top: 8px; background: var(--chip); color: var(--text); }
   .head { display: flex; justify-content: space-between; align-items: baseline; }
 
-  .empty { text-align: center; padding: 24px 0; color: var(--muted); }
+  .empty { text-align: center; padding: 24px 0; color: var(--text-muted); }
   .skeleton { height: 16px; border-radius: 6px; background: var(--grid); margin: 8px 0; animation: pulse 1.2s infinite ease-in-out; }
   .skeleton.big { height: 36px; width: 50%; }
   .skeleton.circle { width: 180px; height: 180px; border-radius: 50%; margin: 12px auto; }
   @keyframes pulse { 50% { opacity: .5; } }
-  .version { text-align: center; color: var(--muted); font-size: 12px; margin: 8px 0 24px; }
+  .version { text-align: center; color: var(--text-muted); font-size: 12px; margin: 8px 0 24px; }
 </style>
 </head>
 <body>
@@ -201,13 +228,16 @@
 
     <section class="card" id="overview" aria-live="polite"></section>
     <section class="card" id="category"></section>
+    <section class="card" id="heatmap"></section>
     <section class="card" id="trend"></section>
-    <section class="card" id="members" hidden></section>
     <section class="card" id="txlist"></section>
   </div>
 </main>
+<!-- 點日曆的日期：當天交易與日記 -->
+<div class="sheet-mask" id="sheetMask" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden></div>
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-11-21b 第 2 階段</footer>
+<footer class="version">版本 2026-12-03b 文青配色</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -215,6 +245,7 @@
   // ===== 設定區（只放公開資訊）=====
   const CONFIG = {
     LIFF_ID: "2012731001-2Kb9XUHL",
+    MANAGE_LIFF_ID: "2012731001-v2KgwCNk",  // 記帳管理頁的 LIFF ID（日曆面板的交易、日記連過去；空白 = 不連）
     API_URL: "https://script.google.com/macros/s/AKfycbydOFXSiDdT5RAbLBGi97XF7U_zEtYxRRo4_FSWtsYkfHfO8mzaxpm1t_f8M1klsLiyuQ/exec"
   };
   // =================================
@@ -235,7 +266,11 @@
     category: "",       // 目前下鑽的分類路徑；空白 = 大分類
     seq: 0,             // 只採用最新一次請求的結果
     txSeq: 0,
-    txOffset: 0
+    txOffset: 0,
+    txSort: "date",     // 明細排序：date（新到舊）／amount（高到低）；切換條件時保留
+    stats: null,        // 最近一次 stats 結果（日曆用）
+    heatMonth: "",      // 日曆目前顯示的月份 yyyy-MM
+    daySeq: 0
   };
 
   const TX_PAGE = 50;
@@ -360,10 +395,8 @@
   function renderLoading() {
     $("overview").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton big"></div><div class="skeleton" style="width:60%"></div>';
     $("category").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton circle"></div><div class="skeleton"></div><div class="skeleton"></div>';
+    $("heatmap").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton" style="height:220px"></div>';
     $("trend").innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton" style="height:160px"></div>';
-    if (!$("members").hidden) {
-      $("members").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton"></div><div class="skeleton"></div>';
-    }
   }
 
   function renderStats(data) {
@@ -381,8 +414,9 @@
       (t.unconverted_count > 0 ? '<div class="warn">⚠️ 有 ' + t.unconverted_count + " 筆外幣還沒換算台幣，以 0 計</div>" : "");
 
     renderCategory(data);
+    state.stats = data;
+    renderHeatmap();
     renderTrend(data);
-    renderMembers(data);
   }
 
   // ---------- 每月趨勢 ----------
@@ -398,9 +432,9 @@
     if (trendChart) { trendChart.destroy(); trendChart = null; }
     if (typeof Chart === "undefined") return;
 
-    // 目前期間涵蓋的月份用深色，其他月份用淺色
+    // 長條一律鼠尾草綠（主色的柔和版，長條面積大，用主色太重）；目前期間涵蓋的月份用強調色（陶土）
     const fromMonth = state.from.slice(0, 7), toMonth = state.to.slice(0, 7);
-    const strong = cssVar("--s1"), dim = cssVar("--bar-dim");
+    const strong = cssVar("--accent"), dim = cssVar("--s1");
     const colors = months.map(function (m) {
       return m.month >= fromMonth && m.month <= toMonth ? strong : dim;
     });
@@ -439,14 +473,14 @@
           x: {
             grid: { display: false },
             border: { color: cssVar("--grid") },
-            ticks: { color: cssVar("--muted"), font: { size: 11 }, maxRotation: 0, autoSkip: true }
+            ticks: { color: cssVar("--text-muted"), font: { size: 11 }, maxRotation: 0, autoSkip: true }
           },
           y: {
             beginAtZero: true,
             grid: { color: cssVar("--grid") },
             border: { display: false },
             ticks: {
-              color: cssVar("--muted"), font: { size: 11 }, maxTicksLimit: 5,
+              color: cssVar("--text-muted"), font: { size: 11 }, maxTicksLimit: 5,
               callback: function (v) { return v >= 10000 ? (v / 10000) + "萬" : v.toLocaleString("en-US"); }
             }
           }
@@ -477,29 +511,230 @@
     reload();
   }
 
-  // ---------- 誰先墊的（家庭帳本、支出：未核銷依付款人） ----------
+  // ---------- 日曆熱力圖 ----------
+  //
+  // 做什麼：一次顯示一個月，每天的顏色深淺代表當天金額，有日記的日子右上角有小圓點。
+  // 為什麼：一眼看出哪幾天花比較多、那天有沒有寫日記；點日期可以看當天明細與日記。
+  // 資料：stats 的 by_day（跟著帳本、支出／收入、期間、分類）與 diary_dates（看得到的日記）。
 
-  function renderMembers(data) {
-    const box = $("members");
-    if (!data.by_member) {
-      box.hidden = true;
-      box.innerHTML = "";
+  const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+
+  function monthKey(y, m) { return y + "-" + String(m).padStart(2, "0"); }
+  function addMonth(key, n) {
+    let y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7)) + n;
+    while (m < 1) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    return monthKey(y, m);
+  }
+
+  // 日曆預設顯示的月份：期間內最後一個月，但不超過本月
+  function defaultHeatMonth() {
+    const t = todayParts();
+    const last = state.to.slice(0, 7), first = state.from.slice(0, 7);
+    const now = monthKey(t.y, t.m);
+    if (last > now && now >= first) return now;
+    return last;
+  }
+
+  // 顏色分級：該月有金額日子的四分位數；少於 4 天時用最大值等分
+  // （避免一筆大額讓其他天全部變很淺）
+  function heatThresholds(amounts) {
+    const v = amounts.filter(function (a) { return a > 0; }).sort(function (a, b) { return a - b; });
+    if (v.length === 0) return null;
+    if (v.length < 4) {
+      const max = v[v.length - 1];
+      return [max / 4, max / 2, max * 3 / 4];
+    }
+    const q = function (p) {
+      const pos = (v.length - 1) * p, lo = Math.floor(pos), hi = Math.ceil(pos);
+      return v[lo] + (v[hi] - v[lo]) * (pos - lo);
+    };
+    return [q(0.25), q(0.5), q(0.75)];
+  }
+  function heatLevel(amount, th) {
+    if (!(amount > 0) || !th) return 0;
+    if (amount <= th[0]) return 1;
+    if (amount <= th[1]) return 2;
+    if (amount <= th[2]) return 3;
+    return 4;
+  }
+
+  function renderHeatmap() {
+    const box = $("heatmap");
+    const data = state.stats;
+    if (!data) { box.innerHTML = ""; return; }
+
+    const first = state.from.slice(0, 7), last = state.to.slice(0, 7);
+    if (!state.heatMonth || state.heatMonth < first || state.heatMonth > last) {
+      state.heatMonth = defaultHeatMonth();
+    }
+    const key = state.heatMonth;
+    const y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7));
+    const days = lastDay(y, m);
+    const today = todayParts().text;
+
+    const byDate = {};
+    (data.by_day || []).forEach(function (d) { byDate[d.date] = d; });
+    const diaryDates = {};
+    (data.diary_dates || []).forEach(function (d) { diaryDates[d] = true; });
+
+    const monthAmounts = [];
+    for (let d = 1; d <= days; d++) {
+      const date = ymd(y, m, d);
+      if (date >= state.from && date <= state.to && byDate[date]) monthAmounts.push(byDate[date].amount);
+    }
+    const th = heatThresholds(monthAmounts);
+    const label = data.type === "income" ? "收入" : "支出";
+
+    let cells = WEEKDAYS.map(function (w) { return '<div class="wd">' + w + "</div>"; }).join("");
+    const lead = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+    for (let i = 0; i < lead; i++) cells += '<div class="day blank"></div>';
+
+    for (let d = 1; d <= days; d++) {
+      const date = ymd(y, m, d);
+      if (date < state.from || date > state.to) {
+        cells += '<div class="day blank"></div>';
+        continue;
+      }
+      const info = byDate[date];
+      const amount = info ? info.amount : 0;
+      const hasDiary = !!diaryDates[date];
+      const future = date > today;
+      const level = future ? 0 : heatLevel(amount, th);
+      const clickable = !future && (!!info || hasDiary);
+      const cls = ["day"];
+      if (level) cls.push("l" + level);
+      if (future) cls.push("future");
+      if (date === today) cls.push("today");
+      if (clickable) cls.push("click");
+      const aria = (m + "月" + d + "日") + (info ? " " + label + " " + money(amount) : "") + (hasDiary ? "，有日記" : "");
+      cells += (clickable
+        ? '<button type="button" class="' + cls.join(" ") + '" data-date="' + date + '" aria-label="' + escapeHtml(aria) + '">'
+        : '<div class="' + cls.join(" ") + '" aria-label="' + escapeHtml(aria) + '">') +
+        d + (hasDiary ? '<span class="dot"></span>' : "") +
+        (clickable ? "</button>" : "</div>");
+    }
+
+    const canPrev = addMonth(key, -1) >= first;
+    const canNext = addMonth(key, 1) <= last;
+    const showNav = first !== last;
+
+    box.innerHTML =
+      '<div class="cal-head"><h2>每日' + label + "</h2>" +
+        (showNav
+          ? '<div class="cal-nav"><button type="button" id="calPrev" aria-label="上個月"' + (canPrev ? "" : " disabled") + ">‹</button>" +
+            '<span class="ym">' + y + " 年 " + m + " 月</span>" +
+            '<button type="button" id="calNext" aria-label="下個月"' + (canNext ? "" : " disabled") + ">›</button></div>"
+          : '<span class="muted">' + y + " 年 " + m + " 月</span>") +
+      "</div>" +
+      '<div class="cal">' + cells + "</div>" +
+      '<div class="legend"><span class="scale">少 ' +
+        [0, 1, 2, 3, 4].map(function (l) { return '<i style="background:var(--heat' + l + ')"></i>'; }).join("") +
+        ' 多</span><span class="dotkey">有日記</span></div>';
+
+    if (showNav) {
+      $("calPrev").addEventListener("click", function () { if (canPrev) { state.heatMonth = addMonth(key, -1); renderHeatmap(); } });
+      $("calNext").addEventListener("click", function () { if (canNext) { state.heatMonth = addMonth(key, 1); renderHeatmap(); } });
+    }
+    box.querySelectorAll(".day.click").forEach(function (b) {
+      b.addEventListener("click", function () { openDay(b.dataset.date); });
+    });
+  }
+
+  // ---------- 點日期：當天交易與日記 ----------
+
+  function dayTitle(date) {
+    const p = date.split("-").map(Number);
+    const w = WEEKDAYS[new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay()];
+    return p[1] + "/" + String(p[2]).padStart(2, "0") + "（" + w + "）";
+  }
+
+  function manageUrl(query) {
+    if (!CONFIG.MANAGE_LIFF_ID || MOCK) return "";
+    return "https://liff.line.me/" + CONFIG.MANAGE_LIFF_ID + "?" + query;
+  }
+
+  function openSheet(html) {
+    const sheet = $("sheet"), mask = $("sheetMask");
+    sheet.innerHTML = html;
+    sheet.hidden = false; mask.hidden = false;
+    requestAnimationFrame(function () { sheet.classList.add("show"); mask.classList.add("show"); });
+    document.body.style.overflow = "hidden";
+    const close = sheet.querySelector(".sheet-close");
+    if (close) close.addEventListener("click", closeSheet);
+  }
+
+  function closeSheet() {
+    const sheet = $("sheet"), mask = $("sheetMask");
+    state.daySeq++;
+    sheet.classList.remove("show"); mask.classList.remove("show");
+    document.body.style.overflow = "";
+    setTimeout(function () { sheet.hidden = true; mask.hidden = true; }, 220);
+  }
+
+  function diaryItem(d) {
+    const text = d.content || d.summary || "";
+    const scope = d.scope === "personal" ? "個人" : "家庭";
+    const url = d.id && (d.can_edit || d.can_append) ? manageUrl("view=diary&id=" + encodeURIComponent(d.id)) : "";
+    const inner = '<div class="who">' + escapeHtml(d.author || "") + "・" + scope + "</div>" +
+      '<div class="text">' + escapeHtml(text) + "</div>";
+    return "<li>" + (url ? '<a class="rowlink" href="' + escapeHtml(url) + '">' + inner + "</a>" : inner) + "</li>";
+  }
+
+  async function openDay(date) {
+    const seq = ++state.daySeq;
+    const data = state.stats;
+    const info = ((data && data.by_day) || []).find(function (d) { return d.date === date; });
+    const label = data && data.type === "income" ? "收入" : "支出";
+    const head =
+      '<div class="grip"></div><div class="sheet-head"><h3 id="sheetTitle">' + dayTitle(date) + " " + label + " " + money(info ? info.amount : 0) + "</h3>" +
+      '<button type="button" class="sheet-close" aria-label="關閉">×</button></div>';
+    openSheet(head + '<div class="skeleton"></div><div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:50%"></div>');
+
+    const txP = statsParams();
+    txP.from = date; txP.to = date; txP.offset = 0; txP.limit = 100;
+    let txRes, diaryRes;
+    try {
+      const results = await Promise.all([
+        info ? callApi("transactions", txP) : Promise.resolve({ ok: true, data: { items: [], total: 0 } }),
+        callApi("diaries", { from: date, to: date, offset: 0, limit: 20 })
+      ]);
+      txRes = results[0]; diaryRes = results[1];
+    } catch (e) {
+      if (seq === state.daySeq) openSheet(head + '<p class="error">載入失敗，請稍後再試</p>');
       return;
     }
-    box.hidden = false;
-    const total = data.unsettled_total || 0;
-    const color = cssVar("--s1");
-    box.innerHTML =
-      '<div class="head"><h2>誰先墊的</h2><span class="muted">未核銷</span></div>' +
-      (data.by_member.length === 0
-        ? '<div class="empty">這段期間都核銷了</div>'
-        : '<ul class="members">' + data.by_member.map(function (m) {
-            const pct = total > 0 ? Math.round(m.amount / total * 1000) / 10 : 0;
-            return "<li><span>" + escapeHtml(m.name) + '</span><span class="amt">' + money(m.amount) + "</span>" +
-              '<span class="pct"><span class="bar"><span style="width:' + Math.min(100, pct) + "%;background:" + color + '"></span></span>' + pct + "%・" + m.count + " 筆</span></li>";
-          }).join("") + "</ul>") +
-      (data.unsettled_total == null ? "" :
-        '<div class="unsettled"><span>未核銷合計</span><strong>' + money(data.unsettled_total) + "</strong></div>");
+    if (seq !== state.daySeq) return;
+    if ((!txRes.ok && handleAuthError(txRes)) || (!diaryRes.ok && handleAuthError(diaryRes))) return;
+
+    let html = head + "<h4>" + label + "</h4>";
+    if (!txRes.ok) {
+      html += '<p class="error">' + escapeHtml((txRes.error && txRes.error.message) || "明細載入失敗") + "</p>";
+    } else if (txRes.data.items.length === 0) {
+      html += '<div class="muted">這天沒有' + label + "</div>";
+    } else {
+      html += '<ul class="txs">' + txRes.data.items.map(function (tx) { return txRow(tx, 0, true); }).join("") + "</ul>";
+    }
+    html += "<h4>日記</h4>";
+    if (!diaryRes.ok) {
+      html += '<p class="error">日記載入失敗</p>';
+    } else if (diaryRes.data.items.length === 0) {
+      html += '<div class="muted">這天沒有寫日記</div>';
+    } else {
+      html += '<ul class="diaries">' + diaryRes.data.items.map(diaryItem).join("") + "</ul>";
+    }
+    openSheet(html);
+    bindTxClicks($("sheet"));
+  }
+
+  // 點單筆交易 → 記帳管理頁的編輯畫面（編輯頁會再檢查權限）
+  function bindTxClicks(root) {
+    root.querySelectorAll(".txs li[data-id]").forEach(function (li) {
+      li.addEventListener("click", function () {
+        const url = manageUrl("view=edit&id=" + encodeURIComponent(li.dataset.id));
+        if (url) location.href = url;
+      });
+    });
   }
 
   // ---------- 交易明細 ----------
@@ -508,10 +743,13 @@
     const p = statsParams();
     p.offset = state.txOffset;
     p.limit = TX_PAGE;
+    if (state.txSort === "amount") p.sort = "amount";
     return p;
   }
 
-  function txRow(tx) {
+  // rank：金額排序時的名次（1～10 才顯示，0 = 不顯示）
+  // clickable：點了開編輯頁（日曆面板用）
+  function txRow(tx, rank, clickable) {
     const d = tx.date.slice(5).replace("-", "/");
     let amountText = money(tx.amount);
     let sub = "";
@@ -519,12 +757,19 @@
       sub = tx.currency + " " + Number(tx.original_amount || 0).toLocaleString("en-US");
       if (tx.amount_missing) amountText = "未換算";
     }
-    return "<li>" +
+    const ranked = rank > 0 && rank <= 10;
+    const cls = [];
+    if (state.txSort === "amount" && rank > 0) cls.push("ranked");
+    const canOpen = clickable && tx.id && manageUrl("x");
+    if (canOpen) cls.push("click");
+    return "<li" + (cls.length ? ' class="' + cls.join(" ") + '"' : "") + (canOpen ? ' data-id="' + escapeHtml(tx.id) + '"' : "") + ">" +
+      (state.txSort === "amount" && rank > 0 ? '<span class="no">' + (ranked ? rank : "") + "</span>" : "") +
       '<span class="note">' + escapeHtml(tx.note || tx.category) + "</span>" +
       '<span class="amt">' + amountText + "</span>" +
-      '<span class="meta">' + d + "・" + escapeHtml(tx.category) + "・" + escapeHtml(tx.payer) +
+      // 沒有外幣小字時，說明列佔滿到右邊，「未核銷」標籤才不會被截掉
+      '<span class="meta"' + (sub ? "" : ' style="grid-column: span 2"') + ">" + d + "・" + escapeHtml(tx.category) + "・" + escapeHtml(tx.payer) +
         (tx.settlement_status === "未核銷" ? '<span class="tag">未核銷</span>' : "") + "</span>" +
-      '<span class="sub">' + escapeHtml(sub) + "</span>" +
+      (sub ? '<span class="sub">' + escapeHtml(sub) + "</span>" : "") +
     "</li>";
   }
 
@@ -553,11 +798,25 @@
 
     if (reset) {
       box.innerHTML =
-        '<div class="head"><h2>明細' + scope + '</h2><span class="muted">共 ' + data.total + " 筆</span></div>" +
+        '<div class="head"><h2>明細' + scope + '</h2>' +
+          '<div class="seg sm" role="group" aria-label="排序">' +
+            '<button type="button" data-sort="date" aria-pressed="' + (state.txSort === "date") + '">日期</button>' +
+            '<button type="button" data-sort="amount" aria-pressed="' + (state.txSort === "amount") + '">金額</button>' +
+          "</div></div>" +
+        '<div class="muted" style="margin-bottom:4px">共 ' + data.total + " 筆" + (state.txSort === "amount" ? "・金額高到低" : "") + "</div>" +
         (data.total === 0 ? '<div class="empty">這段期間沒有記帳</div>' : '<ul class="txs" id="txs"></ul>');
+      box.querySelectorAll("[data-sort]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          if (state.txSort === b.dataset.sort) return;
+          state.txSort = b.dataset.sort;
+          loadTx(true);
+        });
+      });
     }
     const ul = $("txs");
-    if (ul) ul.insertAdjacentHTML("beforeend", data.items.map(txRow).join(""));
+    if (ul) ul.insertAdjacentHTML("beforeend", data.items.map(function (tx, i) {
+      return txRow(tx, data.offset + i + 1, false);
+    }).join(""));
 
     const oldBtn = $("txMore");
     if (oldBtn) oldBtn.remove();
@@ -727,8 +986,9 @@
     if (handleAuthError(result)) return;
     $("overview").innerHTML = '<p class="error">' + escapeHtml((result.error && result.error.message) || "發生錯誤") + "</p>";
     $("category").innerHTML = "";
+    $("heatmap").innerHTML = "";
     $("trend").innerHTML = "";
-    $("members").hidden = true;
+    state.stats = null;
     destroyDonut();
     if (trendChart) { trendChart.destroy(); trendChart = null; }
   }
@@ -781,6 +1041,11 @@
       reload();
     });
 
+    $("sheetMask").addEventListener("click", closeSheet);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !$("sheet").hidden) closeSheet();
+    });
+
     // 手機切換深淺色時重畫（顏色從 CSS 變數讀）
     try {
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
@@ -809,6 +1074,8 @@
   }
 
   async function main() {
+    // 圖表字體跟頁面內文一致（Chart.js 預設是 Helvetica）
+    if (typeof Chart !== "undefined") Chart.defaults.font.family = cssVar("--font-sans");
     if (!MOCK) {
       try {
         await liff.init({ liffId: CONFIG.LIFF_ID });
@@ -881,19 +1148,41 @@
         categories: categories, default_book_id: "B2"
       } });
     }
-    if (action === "transactions") {
+    // 假交易：期間內到今天為止，每天 0～5 筆；某天一筆大額（測試熱力圖分級）
+    const mockTxs = function (from, to) {
       const notes = ["晚餐（品田牧場）", "全聯", "加油", "午餐", "飲料", "電費", "停車", "牙醫"];
-      const all = [];
-      for (let i = 0; i < 83; i++) {
-        all.push({
-          date: "2026-11-" + String(21 - (i % 21)).padStart(2, "0"),
-          category: ["餐飲 / 正餐 / 晚餐", "居家 / 日用品", "交通 / 加油", "餐飲 / 正餐 / 午餐", "餐飲 / 飲料"][i % 5],
-          amount: 80 + (i * 37) % 900, amount_missing: i === 5, currency: i === 5 ? "JPY" : "",
-          original_amount: i === 5 ? 1200 : null,
-          note: notes[i % notes.length], payer: i % 3 ? "老公" : "老婆",
-          settlement_status: i % 4 ? "已核銷" : "未核銷"
-        });
+      const cats = ["餐飲 / 正餐 / 晚餐", "居家 / 日用品", "交通 / 加油", "餐飲 / 正餐 / 午餐", "餐飲 / 飲料"];
+      const end = to < todayParts().text ? to : todayParts().text;
+      const out = [];
+      let n = 0;
+      for (let t = Date.parse(end + "T00:00:00Z"); t >= Date.parse(from + "T00:00:00Z"); t -= 86400000) {
+        const date = new Date(t).toISOString().slice(0, 10);
+        const dn = Number(date.slice(8, 10));
+        const k = (dn * 7 + Number(date.slice(5, 7))) % 6;
+        for (let j = 0; j < k; j++) {
+          n++;
+          out.push({
+            id: "TXN_MOCK_" + n, date: date, category: cats[n % 5],
+            amount: dn === 12 && j === 0 ? 12800 : 60 + (n * 37) % 700,
+            amount_missing: n === 5, currency: n === 5 ? "JPY" : "", original_amount: n === 5 ? 1200 : null,
+            note: dn === 12 && j === 0 ? "寵物飼料" : notes[n % notes.length], payer: n % 3 ? "老公" : "老婆",
+            settlement_status: n % 4 ? "已核銷" : "未核銷"
+          });
+        }
       }
+      return out;
+    };
+    if (action === "diaries") {
+      const dn = Number(params.from.slice(8, 10));
+      const items = dn % 3 === 0 ? [{
+        id: "DY_MOCK", date: params.from, author: "老婆", scope: "family", can_edit: true,
+        content: "今天帶小孩去公園，回家路上買了晚餐。\n晚上一起看電影，很放鬆的一天。\n第三行不會顯示。"
+      }] : [];
+      return new Promise(function (resolve) { setTimeout(function () { resolve({ ok: true, data: { items: items, total: items.length } }); }, 300); });
+    }
+    if (action === "transactions") {
+      const all = mockTxs(params.from, params.to);
+      if (params.sort === "amount") all.sort(function (a, b) { return b.amount - a.amount || (a.date < b.date ? 1 : -1); });
       const off = Number(params.offset) || 0, lim = Number(params.limit) || 50;
       return new Promise(function (resolve) { setTimeout(function () { resolve({ ok: true, data: {
         items: all.slice(off, off + lim), total: all.length, offset: off, hasMore: off + lim < all.length
@@ -918,8 +1207,21 @@
       by_month: ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].map(function (m, i) {
         return { month: m, amount: Math.round(total * (0.6 + ((i * 7) % 10) / 12)), count: 40 + i };
       }),
-      by_member: params.bookId === "B1" && params.type === "expense" ? [{ name: "老公", amount: 1980, count: 5 }, { name: "老婆", amount: 1140, count: 3 }] : null,
-      unsettled_total: params.bookId === "B1" && params.type === "expense" ? 3120 : null,
+      by_day: (function () {
+        const map = {};
+        mockTxs(params.from, params.to).forEach(function (tx) {
+          map[tx.date] = map[tx.date] || { date: tx.date, amount: 0, count: 0 };
+          map[tx.date].amount += tx.amount; map[tx.date].count++;
+        });
+        return Object.keys(map).sort().map(function (k) { return map[k]; });
+      })(),
+      diary_dates: (function () {
+        const out = [];
+        mockTxs(params.from, params.to).forEach(function (tx) {
+          if (Number(tx.date.slice(8, 10)) % 3 === 0 && out.indexOf(tx.date) < 0) out.push(tx.date);
+        });
+        return out.sort();
+      })(),
       by_category: rows.map(function (r) {
         return { name: r[0] || "待確認", path: r[0] ? (params.category ? params.category + "/" : "") + r[0] : null, drillable: !!r[3], amount: r[1], count: r[2], percent: Math.round(r[1] / total * 1000) / 10 };
       })

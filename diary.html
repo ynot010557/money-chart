@@ -15,45 +15,14 @@
 
   網址加 ?mock=1 會用假資料顯示畫面（不登入、不呼叫 API），給開發時在電腦上看版面。
 -->
+<link rel="stylesheet" href="theme.css?v=1">
 <style>
-  :root {
-    color-scheme: light;
-    --page: #f9f9f7;
-    --surface: #fcfcfb;
-    --text: #0b0b0b;
-    --text-2: #52514e;
-    --muted: #898781;
-    --grid: #e1e0d9;
-    --border: rgba(11, 11, 11, 0.10);
-    --accent: #06c755;
-    --accent-ink: #ffffff;
-    --danger: #d03b3b;
-    --chip: #f0efec;
-    --mark: #fbe38e;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      color-scheme: dark;
-      --page: #0d0d0d;
-      --surface: #1a1a19;
-      --text: #f0efec;
-      --text-2: #c3c2b7;
-      --muted: #898781;
-      --grid: #2c2c2a;
-      --border: rgba(255, 255, 255, 0.10);
-      --accent: #2bd46f;
-      --accent-ink: #0b0b0b;
-      --danger: #e66767;
-      --chip: #262624;
-      --mark: #6b5500;
-    }
-  }
+  /* 顏色、字體都在 theme.css（三個 LIFF 頁面共用）；這裡只用變數 */
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    background: var(--page);
+    background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
     font-size: 16px;
     line-height: 1.6;
     -webkit-tap-highlight-color: transparent;
@@ -63,7 +32,7 @@
   /* 篩選列（固定在頂端） */
   .filters {
     position: sticky; top: 0; z-index: 10;
-    background: var(--page);
+    background: var(--bg);
     padding: 12px 0 8px;
     border-bottom: 1px solid var(--border);
     margin-bottom: 12px;
@@ -73,7 +42,7 @@
   select, input[type="date"], input[type="search"] {
     font: inherit; font-size: 15px; color: var(--text);
     background: var(--surface); border: 1px solid var(--border);
-    border-radius: 8px; padding: 6px 8px; min-width: 0;
+    border-radius: var(--radius-sm); padding: 6px 8px; min-width: 0;
   }
   input[type="search"] { flex: 1; padding: 7px 10px; }
   select { flex: 1; }
@@ -82,17 +51,17 @@
     font: inherit; font-size: 14px; border: none; background: var(--chip); color: var(--text-2);
     padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap;
   }
-  .chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .chips button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--primary); }
   .custom { display: none; gap: 6px; align-items: center; flex-wrap: wrap; }
   .custom.show { display: flex; }
   .custom input { flex: 1; }
   .btn {
-    font: inherit; font-size: 14px; border: none; border-radius: 8px;
-    background: var(--accent); color: var(--accent-ink); padding: 7px 12px; cursor: pointer; flex-shrink: 0;
+    font: inherit; font-size: 14px; border: none; border-radius: var(--radius-sm);
+    background: var(--primary); color: var(--on-primary); padding: 7px 12px; cursor: pointer; flex-shrink: 0;
   }
   .btn.plain { background: var(--chip); color: var(--text); }
 
-  .muted { color: var(--muted); font-size: 13px; }
+  .muted { color: var(--text-muted); font-size: 13px; }
   .error { color: var(--danger); }
   .status { margin: 0 0 8px; }
 
@@ -102,38 +71,38 @@
     margin: 18px 2px 8px; font-weight: 600; color: var(--text-2); font-size: 15px;
   }
   .day:first-child { margin-top: 4px; }
-  .day .spend { font-weight: 400; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .day .spend { font-weight: 400; font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
   .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius);
     padding: 14px 16px;
     margin-bottom: 10px;
   }
-  .meta { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+  .meta { color: var(--text-muted); font-size: 13px; margin-bottom: 6px; }
   .meta .scope { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--chip); color: var(--text-2); margin-left: 4px; }
   .content { white-space: pre-wrap; word-break: break-word; }
   .content.clamp { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
-  .expand { font: inherit; font-size: 14px; border: none; background: none; color: var(--accent); padding: 4px 0 0; cursor: pointer; }
+  .expand { font: inherit; font-size: 14px; border: none; background: none; color: var(--primary); padding: 4px 0 0; cursor: pointer; }
   .edit-link { display: inline-block; margin-top: 8px; text-decoration: none; }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
   .tags { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-  .tags span { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--text-2); }
+  .tags span { font-size: 12px; padding: 1px 8px; border-radius: var(--radius); background: var(--chip); color: var(--text-2); }
 
   .txs { list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--grid); }
   .txs li { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; padding: 4px 0; font-size: 14px; }
   .txs .note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .txs .amt { text-align: right; font-variant-numeric: tabular-nums; }
-  .txs .sub { grid-column: 1 / 3; color: var(--muted); font-size: 12px; }
+  .txs .sub { grid-column: 1 / 3; color: var(--text-muted); font-size: 12px; }
   .txs .sub:empty { display: none; }
-  .txs-title { font-size: 12px; color: var(--muted); }
+  .txs-title { font-size: 12px; color: var(--text-muted); }
 
   .more { width: 100%; margin-top: 8px; }
-  .empty { text-align: center; padding: 32px 0; color: var(--muted); }
+  .empty { text-align: center; padding: 32px 0; color: var(--text-muted); }
   .skeleton { height: 16px; border-radius: 6px; background: var(--grid); margin: 8px 0; animation: pulse 1.2s infinite ease-in-out; }
   @keyframes pulse { 50% { opacity: .5; } }
-  .version { text-align: center; color: var(--muted); font-size: 12px; margin: 8px 0 24px; }
+  .version { text-align: center; color: var(--text-muted); font-size: 12px; margin: 8px 0 24px; }
 </style>
 </head>
 <body>
@@ -172,7 +141,7 @@
   </div>
 </main>
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-11-27 日記頁（編輯連結）</footer>
+<footer class="version">版本 2026-12-03 日記頁（文青配色）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
