@@ -678,7 +678,7 @@
 </div>
 
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-03 記帳管理（文青配色）</footer>
+<footer class="version">版本 2026-12-07 記帳管理（載入更多）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
@@ -1029,6 +1029,7 @@
     offset: 0,
     total: 0,
     seq: 0,
+    loadingMore: false, // 正在載入下一頁（擋住連點）
     selected: {},      // id → item（含 updated_at，批次寫入的衝突檢查用）
     loaded: false
   };
@@ -1132,7 +1133,19 @@
     $("listSummary").textContent = text;
   }
 
+  // 「載入更多」按鈕：載入中顯示「載入中…」並停用（後端要讀整張表，要等幾秒），
+  // 其他時候顯示還有幾筆
+  function setLoadMoreState(loading, errorText) {
+    const btn = $("loadMore");
+    btn.disabled = !!loading;
+    if (loading) { btn.textContent = "載入中…"; return; }
+    const rest = list.total - list.items.length;
+    btn.textContent = (errorText ? errorText + "，" : "") + "載入更多" + (rest > 0 ? "（還有 " + rest + " 筆）" : "");
+  }
+
   async function loadList(append) {
+    // 已經在載入下一頁時，不重複送出（連點會讓前一次的結果作廢，反而更慢）
+    if (append && list.loadingMore) return;
     const seq = ++list.seq;
     if (!append) {
       list.offset = 0;
@@ -1140,6 +1153,8 @@
       $("txList").innerHTML = '<li><div class="skeleton"></div><div class="skeleton" style="width:70%"></div></li>';
       $("loadMore").hidden = true;
     }
+    list.loadingMore = !!append;
+    if (append) setLoadMoreState(true);
     const params = listParams();
     if (!list.options) params.withOptions = "1";
     let result;
@@ -1147,13 +1162,18 @@
       result = await apiGet("tx_list", params);
     } catch (e) {
       if (seq !== list.seq) return;
+      list.loadingMore = false;
+      // 載入更多失敗：保留已經列出的交易，按鈕改成可以再試一次
+      if (append) { setLoadMoreState(false, "網路連線失敗"); return; }
       $("txList").innerHTML = '<li class="empty error">網路連線失敗，請稍後再試</li>';
       return;
     }
     if (seq !== list.seq) return;
+    list.loadingMore = false;
     if (!result.ok) {
       if (handleAuthError(result)) return;
       if (!list.options) { showFatal(errorMessage(result)); return; }
+      if (append) { setLoadMoreState(false, errorMessage(result)); return; }
       $("txList").innerHTML = '<li class="empty error">' + escapeHtml(errorMessage(result)) + "</li>";
       return;
     }
@@ -1182,6 +1202,7 @@
     list.offset = list.items.length;
     list.total = data.total;
     $("loadMore").hidden = !data.hasMore;
+    setLoadMoreState(false);
     renderListSummary(data);
     refreshSelection();
     list.loaded = true;

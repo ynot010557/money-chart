@@ -237,7 +237,7 @@
 <div class="sheet-mask" id="sheetMask" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden></div>
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-03b 文青配色</footer>
+<footer class="version">版本 2026-12-07 明細載入更多</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -784,12 +784,18 @@
     try {
       result = await callApi("transactions", txParams());
     } catch (e) {
-      if (seq === state.txSeq) box.insertAdjacentHTML("beforeend", '<p class="error">明細載入失敗，請稍後再試</p>');
+      if (seq !== state.txSeq) return;
+      // 載入更多失敗：保留已列出的明細，按鈕恢復成可以再試一次
+      const btn = !reset && $("txMore");
+      if (btn) { btn.disabled = false; btn.textContent = "載入失敗，再試一次"; return; }
+      box.insertAdjacentHTML("beforeend", '<p class="error">明細載入失敗，請稍後再試</p>');
       return;
     }
     if (seq !== state.txSeq) return;
     if (!result.ok) {
       if (handleAuthError(result)) return;
+      const btn = !reset && $("txMore");
+      if (btn) { btn.disabled = false; btn.textContent = "載入失敗，再試一次"; return; }
       box.innerHTML = '<h2>明細</h2><p class="error">' + escapeHtml((result.error && result.error.message) || "發生錯誤") + "</p>";
       return;
     }
