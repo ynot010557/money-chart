@@ -244,6 +244,11 @@
           <div class="hint" id="fAmountHint"></div>
         </div>
         <div class="field">
+          <label for="fItem">品項</label>
+          <input type="text" id="fItem" maxlength="50">
+          <div class="hint">備註空白時，列表上的標題顯示品項</div>
+        </div>
+        <div class="field">
           <label for="fNote">備註</label>
           <textarea id="fNote" maxlength="500" rows="2"></textarea>
         </div>
@@ -678,7 +683,7 @@
 </div>
 
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-07 記帳管理（載入更多）</footer>
+<footer class="version">版本 2026-12-08 記帳管理（可改品項）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
@@ -1457,6 +1462,7 @@
         ? (tx.amount_twd == null ? "尚未換算台幣" : "約 " + money(tx.amount_twd) + "（修改後依這筆的匯率重算）")
         : (tx.type === "income" ? "收入" : "");
 
+    $("fItem").value = tx.item || "";
     $("fNote").value = tx.note;
 
     fillCatSelects("f", opt.categories, tx.category_id ? findCategory(opt.categories, tx.category_id) : null, "請選擇大分類");
@@ -1503,6 +1509,9 @@
     const amountText = $("fAmount").value.replace(/[,\s]/g, "");
     if (amountText !== "" && Number(amountText) !== tx.amount) changes.amount = Number(amountText);
 
+    const item = $("fItem").value.trim();
+    if (item !== (tx.item || "")) changes.item = item;
+
     const note = $("fNote").value.trim();
     if (note !== tx.note) changes.note = note;
 
@@ -1534,7 +1543,7 @@
 
   function refreshDirty() {
     const changes = collectChanges();
-    const map = { date: "fDate", amount: "fAmount", note: "fNote", book_id: "fBook", payer: "fPayer", activity_id: "fEvent" };
+    const map = { date: "fDate", amount: "fAmount", item: "fItem", note: "fNote", book_id: "fBook", payer: "fPayer", activity_id: "fEvent" };
     Object.keys(map).forEach(function (k) { $(map[k]).classList.toggle("changed", k in changes); });
     ["fCatMain", "fCatMid", "fCatSub"].forEach(function (id) { $(id).classList.toggle("changed", "category_id" in changes); });
     $("saveBtn").disabled = edit.saving || Object.keys(changes).length === 0;
@@ -1651,7 +1660,7 @@
   }
 
   function bindEdit() {
-    ["fDate", "fAmount", "fNote", "fBook", "fPayer", "fEvent"].forEach(function (id) {
+    ["fDate", "fAmount", "fItem", "fNote", "fBook", "fPayer", "fEvent"].forEach(function (id) {
       $(id).addEventListener("input", refreshDirty);
       $(id).addEventListener("change", refreshDirty);
     });
