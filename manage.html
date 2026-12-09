@@ -683,7 +683,7 @@
 </div>
 
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-08 記帳管理（可改品項）</footer>
+<footer class="version">版本 2026-12-09 記帳管理（列表連發修正）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
@@ -841,7 +841,13 @@
         method: "POST",
         body: JSON.stringify(Object.assign({ action: action, idToken: idToken }, body || {}))
       });
-      return await res.json();
+      const json = await res.json();
+      // 任何寫入成功（交易、日記、活動都可能影響交易列表與核銷頁）：下次回到列表時重新載入
+      if (json && json.ok) {
+        list.loaded = false;
+        settle.loaded = false;
+      }
+      return json;
     } finally {
       hideBusy();
     }
@@ -997,7 +1003,7 @@
     if (back.view === "settle") showSettle(true);
     else if (back.view === "events") showEvents(true);
     else if (back.view === "event") showEvent(back.id);
-    else showList(true);
+    else showList(false);   // 列表沒有變動就不重新讀（寫入成功時 apiPost 會標記要重新載入）
   });
 
   function pushView(returnTo, url) {
@@ -1151,6 +1157,33 @@
   async function loadList(append) {
     // 已經在載入下一頁時，不重複送出（連點會讓前一次的結果作廢，反而更慢）
     if (append && list.loadingMore) return;
+    // 同一時間只送一個 tx_list：快速切換條件時，伺服器端舊的請求不會因為前端作廢就停下來，
+    // 同時跑好幾個會互相拖慢（曾經 4 秒內送出 11 次，最後一次等了 83 秒）。
+    // 有請求在跑時只記下「要重新載入」，等它回來後用當下最新的條件補送一次。
+    if (list.inflight) {
+      if (!append) {
+        list.queued = true;
+        list.offset = 0;
+        list.items = [];
+        $("txList").innerHTML = '<li><div class="skeleton"></div><div class="skeleton" style="width:70%"></div></li>';
+        $("loadMore").hidden = true;
+      }
+      return;
+    }
+    list.inflight = true;
+    try {
+      await loadListOnce(append);
+    } finally {
+      list.inflight = false;
+      if (list.queued) {
+        list.queued = false;
+        list.loadingMore = false;
+        loadList(false);
+      }
+    }
+  }
+
+  async function loadListOnce(append) {
     const seq = ++list.seq;
     if (!append) {
       list.offset = 0;
@@ -1166,6 +1199,7 @@
     try {
       result = await apiGet("tx_list", params);
     } catch (e) {
+      if (list.queued) return;   // 條件已經改了，結果不用，等補送
       if (seq !== list.seq) return;
       list.loadingMore = false;
       // 載入更多失敗：保留已經列出的交易，按鈕改成可以再試一次
@@ -1173,6 +1207,7 @@
       $("txList").innerHTML = '<li class="empty error">網路連線失敗，請稍後再試</li>';
       return;
     }
+    if (list.queued) return;   // 條件已經改了，結果不用，等補送
     if (seq !== list.seq) return;
     list.loadingMore = false;
     if (!result.ok) {
