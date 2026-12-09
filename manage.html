@@ -24,6 +24,7 @@
 -->
 <link rel="stylesheet" href="theme.css?v=1">
 <style>
+  #editView.loading { opacity: .6; }
   /* 顏色、字體都在 theme.css（三個 LIFF 頁面共用）；這裡只用變數 */
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -683,7 +684,7 @@
 </div>
 
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-09 記帳管理（列表連發修正）</footer>
+<footer class="version">版本 2026-12-09b 記帳管理（存檔不重載）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
@@ -869,6 +870,9 @@
   }
 
   function hideAllViews() {
+    // 離開編輯頁：讓還沒回來的 tx_get 作廢，不會把編輯頁又打開
+    edit.seq++;
+    if (edit.loading) setEditLoading(false);
     ["listView", "editView", "doneView", "settleView", "diaryView", "eventsView", "eventView", "eventNewView"].forEach(function (id) { $(id).hidden = true; });
     $("eventNewBar").hidden = true;
     $("listBar").hidden = true;
@@ -1017,7 +1021,9 @@
   }
 
   function openEditFromList(id) {
-    openEditFrom("list", id);
+    const item = list.items.filter(function (t) { return t.id === id; })[0];
+    pushView({ view: "list", id: "" }, "?view=edit&id=" + encodeURIComponent(id));
+    showEdit(id, item || null);
   }
 
   function backToList() {
@@ -1137,6 +1143,88 @@
     $("toggleAll").textContent = allOn ? "全不選" : "全選";
   }
 
+  // ---------- 存檔後直接更新列表（不重新讀整張表） ----------
+
+  // 列表顯示用的名稱（tx_update 回傳的資料沒有這幾個欄位）
+  function decorateListItem(tx, before) {
+    const opt = list.options || {};
+    const item = Object.assign({}, tx);
+    const book = (opt.books || []).filter(function (b) { return b.book_id === tx.book_id; })[0];
+    item.book_name = tx.book_id ? (book ? book.book_name : (tx.book_name || tx.book_id)) : "";
+    const m = (opt.members || []).filter(function (x) { return x.user_code === tx.payer; })[0];
+    item.payer_alias = m ? m.alias : (tx.payer || "");
+    const ev = (opt.events || []).filter(function (e) { return e.event_id === tx.activity_id; })[0];
+    item.activity_name = !tx.activity_id ? "" :
+      ev ? ev.name : (before && before.activity_id === tx.activity_id ? before.activity_name : "");
+    return item;
+  }
+
+  // 改完之後這筆還在不在目前的篩選條件裡、位置會不會變；不確定就回 false（改成重新載入）
+  function canPatchInPlace(before, after) {
+    if (list.ids) return true;
+    if (before.date !== after.date) return false;   // 日期會影響期間與排序
+    if ($("filterBook").value && before.book_id !== after.book_id) return false;
+    if ($("filterPayer").value && before.payer !== after.payer) return false;
+    if (($("filterCatMain").value !== "" || list.keyword) && before.category_path !== after.category_path) return false;
+    if (list.keyword && (before.note !== after.note || before.item !== after.item)) return false;
+    return true;
+  }
+
+  function adjustListTotals(tx, sign) {
+    if (!list.summary) return;
+    const amt = Number(tx.amount_twd) || 0;
+    if (tx.type === "income") list.summary.income_total += sign * amt;
+    else list.summary.expense_total += sign * amt;
+  }
+
+  // 用伺服器回傳的新資料更新列表裡的那幾筆；回傳 false 表示要重新載入
+  function patchListItems(txs) {
+    if (!list.loaded) return false;
+    const plans = [];
+    for (let i = 0; i < txs.length; i++) {
+      const idx = list.items.findIndex(function (t) { return t.id === txs[i].id; });
+      if (idx < 0) continue;   // 不在目前載入的範圍：不用處理
+      const before = list.items[idx];
+      const after = decorateListItem(txs[i], before);
+      if (!canPatchInPlace(before, after)) return false;
+      plans.push({ idx: idx, before: before, after: after });
+    }
+    plans.forEach(function (p) {
+      adjustListTotals(p.before, -1);
+      adjustListTotals(p.after, 1);
+      list.items[p.idx] = p.after;
+      if (list.selected[p.after.id]) list.selected[p.after.id] = p.after;   // updated_at 換成新的
+      const old = $("txList").querySelector('li[data-id="' + CSS.escape(p.after.id) + '"]');
+      if (old) old.replaceWith(txRow(p.after));
+    });
+    renderListSummary(list.summary);
+    refreshSelection();
+    return true;
+  }
+
+  // 刪除成功後從列表拿掉那幾筆
+  function removeListItems(ids) {
+    if (!list.loaded) return false;
+    const set = {};
+    ids.forEach(function (id) { set[id] = true; delete list.selected[id]; });
+    const kept = [];
+    list.items.forEach(function (t) {
+      if (!set[t.id]) { kept.push(t); return; }
+      adjustListTotals(t, -1);
+      if (list.summary) list.summary.total--;
+      const li = $("txList").querySelector('li[data-id="' + CSS.escape(t.id) + '"]');
+      if (li) li.remove();
+    });
+    list.offset -= list.items.length - kept.length;
+    list.items = kept;
+    if (list.items.length === 0) {
+      $("txList").innerHTML = '<li class="empty">' + (list.ids ? "這幾筆交易已經不存在了" : "這段期間沒有交易") + "</li>";
+    }
+    renderListSummary(list.summary);
+    refreshSelection();
+    return true;
+  }
+
   function renderListSummary(data) {
     let text = "共 " + data.total + " 筆・支出 " + money(data.expense_total);
     if (data.income_total) text += "・收入 " + money(data.income_total);
@@ -1243,7 +1331,8 @@
     list.total = data.total;
     $("loadMore").hidden = !data.hasMore;
     setLoadMoreState(false);
-    renderListSummary(data);
+    list.summary = { total: data.total, expense_total: data.expense_total, income_total: data.income_total, from: data.from, to: data.to };
+    renderListSummary(list.summary);
     refreshSelection();
     list.loaded = true;
   }
@@ -1434,7 +1523,9 @@
       $("listNotice").innerHTML = noticeHtml("ok", escapeHtml("✅ 已修改 " + result.data.updated + " 筆" +
         (result.data.updated < items.length ? "（其他 " + (items.length - result.data.updated) + " 筆本來就是這個值）" : "")));
       resetSelection();
-      loadList(false);
+      // 只更新改到的那幾筆；改到日期或目前篩選用到的欄位時才整個重新載入
+      list.loaded = true;   // apiPost 成功時會標成要重新載入，這裡先還原再判斷
+      if (!patchListItems(result.data.items || [])) loadList(false);
     } catch (e) {
       $("listNotice").innerHTML = noticeHtml("err", "網路連線失敗，請重新載入確認是否已修改");
       refreshSelection();
@@ -1462,7 +1553,8 @@
       }
       $("listNotice").innerHTML = noticeHtml("ok", escapeHtml("🗑 已刪除 " + result.data.deleted + " 筆"));
       resetSelection();
-      loadList(false);
+      list.loaded = true;   // apiPost 成功時會標成要重新載入，這裡先還原
+      removeListItems(items.map(function (t) { return t.id; }));
     } catch (e) {
       $("listNotice").innerHTML = noticeHtml("err", "網路連線失敗，請重新載入確認是否已刪除");
     }
@@ -1474,7 +1566,9 @@
     tx: null,        // 伺服器上的目前值
     options: null,
     settle: "未核銷",
-    saving: false
+    saving: false,
+    loading: false,
+    seq: 0
   };
 
   function setSettle(value) {
@@ -1581,7 +1675,7 @@
     const map = { date: "fDate", amount: "fAmount", item: "fItem", note: "fNote", book_id: "fBook", payer: "fPayer", activity_id: "fEvent" };
     Object.keys(map).forEach(function (k) { $(map[k]).classList.toggle("changed", k in changes); });
     ["fCatMain", "fCatMid", "fCatSub"].forEach(function (id) { $(id).classList.toggle("changed", "category_id" in changes); });
-    $("saveBtn").disabled = edit.saving || Object.keys(changes).length === 0;
+    $("saveBtn").disabled = edit.loading || edit.saving || Object.keys(changes).length === 0;
   }
 
   function showEditNotice(kind, html) {
@@ -1589,21 +1683,47 @@
     if (html) window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function showEdit(id) {
+  // 編輯頁載入中：先顯示列表已有的資料，欄位與按鈕先鎖住，等 tx_get 回來（拿到最新的 updated_at）才開放
+  function setEditLoading(on) {
+    edit.loading = on;
+    $("editView").inert = on;
+    $("editView").classList.toggle("loading", on);
+    $("deleteBtn").disabled = on;
+    $("saveBtn").textContent = on ? "載入中…" : "儲存";
+    refreshDirty();
+  }
+
+  async function showEdit(id, prefill) {
     hideAllViews();
-    $("boot").hidden = false;
-    $("boot").innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton" style="width:70%"></div>';
+    const seq = ++edit.seq;
     $("editNotice").innerHTML = "";
     $("closeBtn").textContent = backLabel();
     $("doneClose").textContent = backLabel();
     $("doneBack").hidden = true;
+    if (prefill && list.options) {
+      edit.tx = prefill;
+      edit.options = list.options;
+      $("boot").hidden = true;
+      $("editView").hidden = false;
+      $("editBar").hidden = false;
+      window.scrollTo(0, 0);
+      renderEdit();
+      setEditLoading(true);
+    } else {
+      $("boot").hidden = false;
+      $("boot").innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton" style="width:70%"></div>';
+    }
     let result;
     try {
       result = await apiGet("tx_get", { id: id });
     } catch (e) {
+      if (seq !== edit.seq) return;   // 已經離開這一頁
+      setEditLoading(false);
       showFatal("網路連線失敗，請稍後再試");
       return;
     }
+    if (seq !== edit.seq) return;
+    setEditLoading(false);
     if (!result.ok) {
       if (handleAuthError(result)) return;
       showFatal(errorMessage(result));
@@ -1614,7 +1734,7 @@
     $("boot").hidden = true;
     $("editView").hidden = false;
     $("editBar").hidden = false;
-    window.scrollTo(0, 0);
+    if (!prefill) window.scrollTo(0, 0);
     renderEdit();
   }
 
@@ -1628,6 +1748,7 @@
     $("saveBtn").disabled = true;
     $("saveBtn").textContent = "儲存中…";
     try {
+      list.loadedBeforeWrite = list.loaded;
       const result = await apiPost("tx_update", {
         id: edit.tx.id,
         expected_updated_at: edit.tx.updated_at,
@@ -1652,8 +1773,10 @@
             return "<li>" + escapeHtml(c.label) + "：" + escapeHtml(c.before || "（空白）") + " → " + escapeHtml(c.after || "（空白）") + "</li>";
           }).join("") + "</ul>"
         : "（內容沒有變動）"));
-      list.loaded = false;   // 回到列表或核銷頁時重新載入
-      settle.loaded = false;
+      // 列表：直接換成新資料（apiPost 成功時已標成要重新載入；能就地更新才還原）
+      list.loaded = list.loadedBeforeWrite;
+      if (!patchListItems([edit.tx])) list.loaded = false;
+      settle.loaded = false;   // 核銷頁的項目格式不同，回去時重新載入
       renderEdit();
     } catch (e) {
       showEditNotice("err", "網路連線失敗，請稍後再試（這次可能沒有儲存）");
@@ -1673,6 +1796,7 @@
     );
     if (!ok) return;
     try {
+      list.loadedBeforeWrite = list.loaded;
       const result = await apiPost("tx_delete", {
         id: tx.id,
         expected_updated_at: tx.updated_at,
@@ -1684,7 +1808,8 @@
         return;
       }
       delete list.selected[tx.id];
-      list.loaded = false;
+      list.loaded = list.loadedBeforeWrite;
+      if (!removeListItems([tx.id])) list.loaded = false;
       settle.loaded = false;
       hideAllViews();
       $("doneText").textContent = "🗑 已刪除這筆交易。";
