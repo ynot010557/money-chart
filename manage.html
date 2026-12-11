@@ -112,6 +112,7 @@
   .custom.show { display: flex; }
 
   .summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 10px 2px 6px; font-size: 14px; color: var(--text-2); }
+  #listSummary span { display: block; white-space: nowrap; }
   .banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: var(--primary-soft); border-radius: var(--radius); padding: 8px 12px; margin-top: 12px; font-size: 14px; }
 
   .txlist { list-style: none; margin: 0; padding: 0; }
@@ -684,7 +685,7 @@
 </div>
 
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-09b 記帳管理（存檔不重載）</footer>
+<footer class="version">版本 2026-12-12a 記帳管理（明細摘要分行）</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
@@ -1225,11 +1226,13 @@
     return true;
   }
 
+  // 筆數、支出、收入各一行（擠在同一行時，窄螢幕會從中間斷行）
   function renderListSummary(data) {
-    let text = "共 " + data.total + " 筆・支出 " + money(data.expense_total);
-    if (data.income_total) text += "・收入 " + money(data.income_total);
-    if (!list.ids && data.from) text = data.from.slice(5).replace("-", "/") + "～" + data.to.slice(5).replace("-", "/") + "　" + text;
-    $("listSummary").textContent = text;
+    let first = "共 " + data.total + " 筆";
+    if (!list.ids && data.from) first = data.from.slice(5).replace("-", "/") + "～" + data.to.slice(5).replace("-", "/") + "　" + first;
+    const lines = [first, "支出 " + money(data.expense_total)];
+    if (data.income_total) lines.push("收入 " + money(data.income_total));
+    $("listSummary").innerHTML = lines.map(function (t) { return "<span>" + escapeHtml(t) + "</span>"; }).join("");
   }
 
   // 「載入更多」按鈕：載入中顯示「載入中…」並停用（後端要讀整張表，要等幾秒），

@@ -82,12 +82,13 @@
   .crumbs .sep { color: var(--text-muted); }
   .crumbs .here { color: var(--text); font-weight: 600; }
 
-  .donut-wrap { position: relative; width: 220px; height: 220px; margin: 4px auto 12px; }
-  .donut-center {
-    position: absolute; inset: 0; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; pointer-events: none; text-align: center;
-  }
-  .donut-center .v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* 分類占比：一條水平堆疊比例條 + 圖例 */
+  .stackbar { display: flex; gap: 3px; height: 12px; margin: 8px 0 10px; }
+  .stackbar span { display: block; height: 100%; border-radius: 4px; min-width: 4px; }
+  .stackbar span.click { cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; font-size: 13px; color: var(--text-2); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
   .rank { list-style: none; margin: 0; padding: 0; }
   .rank li {
@@ -105,7 +106,9 @@
   .bar { flex: 1; height: 4px; background: var(--grid); border-radius: 2px; overflow: hidden; }
   .bar span { display: block; height: 100%; border-radius: 2px; }
 
-  .trend-wrap { position: relative; height: 200px; }
+  .trend-wrap { position: relative; height: 260px; }
+  .trend-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .trend-head h2 { margin: 0; }
 
   /* 日曆熱力圖 */
   .cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -237,7 +240,7 @@
 <div class="sheet-mask" id="sheetMask" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden></div>
 <!-- 版本號：每次更新這個檔案都要改（寫死在 HTML，JS 出錯也看得到；手機上看到舊版號 = 還在用快取） -->
-<footer class="version">版本 2026-12-07 明細載入更多</footer>
+<footer class="version">版本 2026-12-12a 月均、分類比例條、每月分類堆疊</footer>
 
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -270,12 +273,12 @@
     txSort: "date",     // 明細排序：date（新到舊）／amount（高到低）；切換條件時保留
     stats: null,        // 最近一次 stats 結果（日曆用）
     heatMonth: "",      // 日曆目前顯示的月份 yyyy-MM
+    trendMode: storeGet("localStorage", "liff_trend_mode") === "amount" ? "amount" : "percent", // 近 12 月：percent 各分類百分比／amount 金額
     daySeq: 0
   };
 
   const TX_PAGE = 50;
 
-  let donut = null;
   let trendChart = null;
 
   // ---------- 小工具 ----------
@@ -394,9 +397,18 @@
 
   function renderLoading() {
     $("overview").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton big"></div><div class="skeleton" style="width:60%"></div>';
-    $("category").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton circle"></div><div class="skeleton"></div><div class="skeleton"></div>';
+    $("category").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton" style="height:12px"></div><div class="skeleton"></div><div class="skeleton"></div>';
     $("heatmap").innerHTML = '<div class="skeleton" style="width:30%"></div><div class="skeleton" style="height:220px"></div>';
     $("trend").innerHTML = '<div class="skeleton" style="width:40%"></div><div class="skeleton" style="height:160px"></div>';
+  }
+
+  // 月平均：總額 ÷ 期間經過的月數（開始月到「結束日與今天較早者」的月份，頭尾不足一個月也算一個月）
+  function monthlyAverage(data) {
+    const today = todayParts().text;
+    const from = data.range.from, to = data.range.to < today ? data.range.to : today;
+    if (to < from) return null;
+    const months = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1;
+    return months > 0 ? Math.round(data.totals.total / months) : null;
   }
 
   function renderStats(data) {
@@ -408,7 +420,7 @@
       "<h2>" + rangeLabel(data.range.from, data.range.to) + " " + label + scope + "</h2>" +
       '<div class="hero">' + money(t.total) + "</div>" +
       '<div class="stats">' +
-        "<span>日平均 " + (t.daily_average == null ? "—" : money(t.daily_average)) + "</span>" +
+        "<span>月平均 " + (monthlyAverage(data) == null ? "—" : money(monthlyAverage(data))) + "</span>" +
         "<span>" + t.count + " 筆</span>" +
       "</div>" +
       (t.unconverted_count > 0 ? '<div class="warn">⚠️ 有 ' + t.unconverted_count + " 筆外幣還沒換算台幣，以 0 計</div>" : "");
@@ -421,67 +433,159 @@
 
   // ---------- 每月趨勢 ----------
 
+  // 近 12 個月：後端有給每月分類（by_month[].by_category）就畫分類堆疊長條，
+  // 可切「比例」（每月各分類占當月百分比，看哪類費用變化大）或「金額」；沒有就畫單色長條
+  function trendSeries(months) {
+    const totals = {};
+    months.forEach(function (m) {
+      (m.by_category || []).forEach(function (c) {
+        const key = (c.path || "") + "\u0001" + c.name;
+        if (!totals[key]) totals[key] = { key: key, name: c.name, path: c.path, amount: 0 };
+        totals[key].amount += c.amount;
+      });
+    });
+    let cats = Object.keys(totals).map(function (k) { return totals[k]; })
+      .filter(function (c) { return c.amount > 0; })
+      .sort(function (a, b) { return b.amount - a.amount; });
+    if (cats.length === 0) return null;
+    let restKeys = null;
+    if (cats.length > MAX_SLICES + 1) {
+      restKeys = {};
+      cats.slice(MAX_SLICES).forEach(function (c) { restKeys[c.key] = true; });
+      cats = cats.slice(0, MAX_SLICES);
+      cats.push({ key: "\u0002rest", name: "其他（" + Object.keys(restKeys).length + " 類）", path: null });
+    }
+    return cats.map(function (c) {
+      return {
+        name: c.name,
+        color: categoryColor(c.path),
+        amounts: months.map(function (m) {
+          return (m.by_category || []).reduce(function (sum, x) {
+            const key = (x.path || "") + "\u0001" + x.name;
+            const hit = c.key === "\u0002rest" ? !!(restKeys && restKeys[key]) : key === c.key;
+            return hit ? sum + x.amount : sum;
+          }, 0);
+        })
+      };
+    });
+  }
+
   function renderTrend(data) {
     const box = $("trend");
     const months = data.by_month || [];
     const scope = data.category ? "・" + escapeHtml(data.category.label) : "";
+    const series = trendSeries(months);
+    const percent = !!series && state.trendMode === "percent";
     box.innerHTML =
-      '<div class="head"><h2>近 12 個月' + (data.type === "income" ? "收入" : "支出") + scope + '</h2><span class="muted">點長條看那個月</span></div>' +
+      '<div class="trend-head"><h2>近 12 個月' + (data.type === "income" ? "收入" : "支出") + scope + "</h2>" +
+        (series
+          ? '<div class="seg sm" role="group" aria-label="顯示方式">' +
+              '<button type="button" data-trend="percent" aria-pressed="' + percent + '">比例</button>' +
+              '<button type="button" data-trend="amount" aria-pressed="' + !percent + '">金額</button></div>'
+          : "") +
+      "</div>" +
+      '<div class="muted" style="margin-bottom:4px">點長條看那個月</div>' +
       '<div class="trend-wrap"><canvas id="trendCanvas" role="img" aria-label="近 12 個月每月金額長條圖"></canvas></div>';
+
+    box.querySelectorAll("[data-trend]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (state.trendMode === b.dataset.trend) return;
+        state.trendMode = b.dataset.trend;
+        storeSet("localStorage", "liff_trend_mode", state.trendMode);
+        renderTrend(data);
+      });
+    });
 
     if (trendChart) { trendChart.destroy(); trendChart = null; }
     if (typeof Chart === "undefined") return;
 
-    // 長條一律鼠尾草綠（主色的柔和版，長條面積大，用主色太重）；目前期間涵蓋的月份用強調色（陶土）
+    // 目前期間涵蓋的月份：單色時長條用強調色（陶土）；堆疊時月份文字加粗
     const fromMonth = state.from.slice(0, 7), toMonth = state.to.slice(0, 7);
+    const inRange = function (i) { return months[i].month >= fromMonth && months[i].month <= toMonth; };
     const strong = cssVar("--accent"), dim = cssVar("--s1");
-    const colors = months.map(function (m) {
-      return m.month >= fromMonth && m.month <= toMonth ? strong : dim;
-    });
+
+    let datasets;
+    if (series) {
+      datasets = series.map(function (sr) {
+        return {
+          label: sr.name,
+          data: sr.amounts.map(function (a, i) {
+            if (!percent) return a;
+            return months[i].amount > 0 ? Math.round(a / months[i].amount * 1000) / 10 : 0;
+          }),
+          amounts: sr.amounts,
+          backgroundColor: sr.color,
+          borderColor: cssVar("--surface"),
+          borderWidth: { top: 1 },
+          maxBarThickness: 22
+        };
+      });
+    } else {
+      datasets = [{
+        data: months.map(function (m) { return m.amount; }),
+        backgroundColor: months.map(function (m, i) { return inRange(i) ? strong : dim; }),
+        borderRadius: { topLeft: 4, topRight: 4 },
+        borderSkipped: "bottom",
+        maxBarThickness: 18
+      }];
+    }
 
     trendChart = new Chart($("trendCanvas"), {
       type: "bar",
       data: {
         labels: months.map(function (m) { return Number(m.month.slice(5)) + "月"; }),
-        datasets: [{
-          data: months.map(function (m) { return m.amount; }),
-          backgroundColor: colors,
-          borderRadius: { topLeft: 4, topRight: 4 },
-          borderSkipped: "bottom",
-          maxBarThickness: 18
-        }]
+        datasets: datasets
       },
       options: {
         maintainAspectRatio: false,
         animation: { duration: 250 },
+        interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { display: false },
+          legend: {
+            display: !!series,
+            position: "bottom",
+            labels: { color: cssVar("--text-2"), boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: "circle", font: { size: 12 }, padding: 10 }
+          },
           tooltip: {
+            itemSort: function (a, b) { return b.raw - a.raw; },
+            filter: function (item) { return !series || item.dataset.amounts[item.dataIndex] > 0; },
             callbacks: {
               title: function (items) {
-                const m = months[items[0].dataIndex].month;
-                return m.slice(0, 4) + " 年 " + Number(m.slice(5)) + " 月";
+                const m = months[items[0].dataIndex];
+                return m.month.slice(0, 4) + " 年 " + Number(m.month.slice(5)) + " 月・" + money(m.amount) + "・" + m.count + " 筆";
               },
               label: function (ctx) {
-                const m = months[ctx.dataIndex];
-                return " " + money(m.amount) + "・" + m.count + " 筆";
+                if (!series) return " " + money(months[ctx.dataIndex].amount);
+                const a = ctx.dataset.amounts[ctx.dataIndex], total = months[ctx.dataIndex].amount;
+                const pct = total > 0 ? Math.round(a / total * 1000) / 10 : 0;
+                return " " + ctx.dataset.label + " " + pct + "%・" + money(a);
               }
             }
           }
         },
         scales: {
           x: {
+            stacked: !!series,
             grid: { display: false },
             border: { color: cssVar("--grid") },
-            ticks: { color: cssVar("--text-muted"), font: { size: 11 }, maxRotation: 0, autoSkip: true }
+            ticks: {
+              color: function (ctx) { return series && inRange(ctx.index) ? cssVar("--text") : cssVar("--text-muted"); },
+              font: function (ctx) { return { size: 11, weight: series && inRange(ctx.index) ? "bold" : "normal" }; },
+              maxRotation: 0, autoSkip: true
+            }
           },
           y: {
+            stacked: !!series,
             beginAtZero: true,
+            max: percent ? 100 : undefined,
             grid: { color: cssVar("--grid") },
             border: { display: false },
             ticks: {
               color: cssVar("--text-muted"), font: { size: 11 }, maxTicksLimit: 5,
-              callback: function (v) { return v >= 10000 ? (v / 10000) + "萬" : v.toLocaleString("en-US"); }
+              callback: function (v) {
+                if (percent) return v + "%";
+                return v >= 10000 ? (v / 10000) + "萬" : v.toLocaleString("en-US");
+              }
             }
           }
         },
@@ -861,7 +965,6 @@
     const title = "<h2>分類占比</h2>" + renderCrumbs();
 
     if (data.totals.count === 0) {
-      destroyDonut();
       box.innerHTML = title + '<div class="empty">這段期間沒有記帳</div>';
       bindCrumbs();
       return;
@@ -871,7 +974,6 @@
 
     if (rows.length === 0) {
       // 已經是最底層分類，沒有下一層
-      destroyDonut();
       box.innerHTML = title + '<div class="empty">這是最細的分類了<br>共 ' + data.totals.count + " 筆、" + money(data.totals.total) + "</div>";
       bindCrumbs();
       return;
@@ -893,8 +995,16 @@
 
     box.innerHTML =
       title +
-      '<div class="donut-wrap"><canvas id="donut" aria-label="分類占比圓餅圖" role="img"></canvas>' +
-        '<div class="donut-center"><span class="muted">' + (data.category ? escapeHtml(data.category.name) : "合計") + '</span><span class="v">' + money(data.totals.total) + "</span></div></div>" +
+      '<div class="stackbar" role="img" aria-label="分類占比比例條">' +
+        rows.map(function (r, i) {
+          return '<span class="' + (r.drillable ? "click" : "") + '" data-index="' + i + '" title="' + escapeHtml(r.name + " " + money(r.amount) + "（" + r.percent + "%）") + '" style="flex:' + Math.max(r.amount, 0) + " 1 0;background:" + r.color + '"></span>';
+        }).join("") +
+      "</div>" +
+      '<div class="legend">' +
+        rows.map(function (r) {
+          return '<span><i style="background:' + r.color + '"></i>' + escapeHtml(r.name) + "</span>";
+        }).join("") +
+      "</div>" +
       '<ul class="rank">' +
         rows.map(function (r, i) {
           const click = r.drillable ? " click" : "";
@@ -907,11 +1017,10 @@
         }).join("") +
       "</ul>";
 
-    box.querySelectorAll(".rank li.click").forEach(function (li) {
+    box.querySelectorAll(".rank li.click, .stackbar span.click").forEach(function (li) {
       li.addEventListener("click", function () { drill(rows[Number(li.dataset.index)]); });
     });
     bindCrumbs();
-    drawDonut(rows);
   }
 
   function bindCrumbs() {
@@ -920,48 +1029,6 @@
         state.category = b.dataset.crumb;
         reload();
       });
-    });
-  }
-
-  function destroyDonut() {
-    if (donut) { donut.destroy(); donut = null; }
-  }
-
-  function drawDonut(rows) {
-    destroyDonut();
-    if (typeof Chart === "undefined") return; // CDN 沒載到時只顯示清單
-    donut = new Chart($("donut"), {
-      type: "doughnut",
-      data: {
-        labels: rows.map(function (r) { return r.name; }),
-        datasets: [{
-          data: rows.map(function (r) { return r.amount; }),
-          backgroundColor: rows.map(function (r) { return r.color; }),
-          borderColor: cssVar("--surface"),
-          borderWidth: 2,
-          hoverOffset: 4
-        }]
-      },
-      options: {
-        cutout: "64%",
-        animation: { duration: 250 },
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            callbacks: {
-              label: function (ctx) {
-                const r = rows[ctx.dataIndex];
-                return " " + money(r.amount) + "（" + r.percent + "%）";
-              }
-            }
-          }
-        },
-        onClick: function (evt, elements) {
-          if (!elements.length) return;
-          const r = rows[elements[0].index];
-          if (r.drillable) drill(r);
-        }
-      }
     });
   }
 
@@ -995,7 +1062,6 @@
     $("heatmap").innerHTML = "";
     $("trend").innerHTML = "";
     state.stats = null;
-    destroyDonut();
     if (trendChart) { trendChart.destroy(); trendChart = null; }
   }
 
@@ -1211,7 +1277,11 @@
       category: params.category ? { path: params.category, name: params.category.split("/").pop(), label: params.category.split("/").join(" / ") } : null,
       totals: { total: total, count: 83, days: 21, daily_average: Math.round(total / 21), unconverted_count: 1 },
       by_month: ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"].map(function (m, i) {
-        return { month: m, amount: Math.round(total * (0.6 + ((i * 7) % 10) / 12)), count: 40 + i };
+        const parts = rows.filter(function (r) { return r[1] > 0; }).map(function (r, j) {
+          const w = r[1] * (0.5 + ((i * (j + 3) * 7) % 11) / 10);
+          return { name: r[0] || "待確認", path: r[0] ? (params.category ? params.category + "/" : "") + r[0] : null, amount: Math.round(w), count: 1 + (i + j) % 5 };
+        });
+        return { month: m, amount: parts.reduce(function (s2, c) { return s2 + c.amount; }, 0), count: 40 + i, by_category: parts };
       }),
       by_day: (function () {
         const map = {};
