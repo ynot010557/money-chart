@@ -1,0 +1,1310 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#181715">
+<title>日記</title>
+<!--
+  【這個檔案做什麼】
+  聊天式日記的「記錄」頁（ADR 0028）：上方「聊天／記錄」分頁；記錄頁有月份、週列縮圖、
+  每天的標題、重點句、內文（金句上色）、照片拼貼；聊天頁可以跟 AI 聊今天，或補寫過去的日子。
+  資料來自 LiffJournalApi.js（journal_* action）。網址加 ?mock=1 用假資料預覽。
+  深色風格只在這頁（不改 theme.css，其他頁維持原本配色）。
+-->
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #181715;
+    --surface: #222120;
+    --surface-2: #2B2A27;
+    --line: #34322E;
+    --text: #ECE7DF;
+    --text-2: #BDB6AB;
+    --muted: #8F887E;
+    --date: #CDAE8E;          /* 日期數字（暖杏色） */
+    --green: #93C6A0;         /* 重點句、金句 */
+    --green-soft: rgba(147, 198, 160, 0.14);
+    --green-strong: #6FAF83;
+    --danger: #E08B7A;
+    --radius: 14px;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); }
+  body { min-height: 100vh; padding-bottom: env(safe-area-inset-bottom); }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+  [hidden] { display: none !important; }
+
+  /* ---- 頂部 ---- */
+  .top { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 10px 16px 0; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; height: 48px; }
+  .round { width: 40px; height: 40px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; color: var(--text-2); }
+  .round svg { width: 20px; height: 20px; }
+  .tabs { display: flex; gap: 28px; }
+  .tab { font-size: 18px; font-weight: 600; color: var(--muted); padding: 6px 2px 8px; position: relative; }
+  .tab.on { color: var(--text); }
+  .tab.on::after { content: ""; position: absolute; left: 20%; right: 20%; bottom: 0; height: 3px; border-radius: 2px; background: var(--green-strong); }
+
+  /* ---- 月份與週列 ---- */
+  .monthbar { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 10px; }
+  .month-title { display: flex; align-items: baseline; gap: 8px; }
+  .month-title b { font-size: 34px; font-weight: 700; color: var(--date); letter-spacing: 1px; }
+  .month-title span { font-size: 18px; color: var(--muted); }
+  .month-title .caret { width: 14px; height: 14px; color: var(--muted); transition: transform .2s; }
+  .month-title.open .caret { transform: rotate(180deg); }
+  .month-right { display: flex; align-items: center; gap: 6px; }
+  .pill { background: var(--surface); color: var(--text-2); font-size: 13px; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
+  .nav { width: 30px; height: 30px; color: var(--muted); display: grid; place-items: center; }
+  .nav:disabled { opacity: .3; }
+  .weekdays, .week, .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .weekdays div { text-align: center; font-size: 12px; color: var(--muted); padding-bottom: 6px; }
+  .cell { aspect-ratio: 1 / 1; border-radius: 10px; position: relative; overflow: hidden; display: grid; place-items: center; font-size: 14px; color: var(--muted); background: transparent; }
+  .cell.has { background: var(--surface-2); color: var(--text); }
+  .cell.photo { background-size: cover; background-position: center; }
+  .cell.photo .num { position: absolute; left: 6px; top: 4px; color: #fff; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.7); font-size: 13px; }
+  .cell.dot::after { content: ""; position: absolute; bottom: 7px; width: 4px; height: 4px; border-radius: 50%; background: var(--green); }
+  .cell.today .num, .cell.today:not(.photo) { color: var(--green); }
+  .cell.today:not(.photo)::before { content: ""; position: absolute; bottom: 9px; width: 14px; height: 2px; border-radius: 1px; background: var(--green); }
+  .cell.future { opacity: .35; }
+  .cell.sel { outline: 2px solid var(--green-strong); outline-offset: 1px; }
+  .cell.out { visibility: hidden; }
+  .handle { width: 40px; height: 4px; border-radius: 2px; background: var(--line); margin: 10px auto 0; }
+  .sep { height: 1px; background: var(--line); margin: 12px 0 0; }
+
+  /* ---- 每天 ---- */
+  main { padding: 0 16px 120px; }
+  .day { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 18px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 260px; }
+  .day-date { color: var(--date); align-self: start; }
+  .day-date b { font-size: 26px; font-weight: 600; }
+  .day-date span { font-size: 13px; margin-left: 3px; color: var(--date); opacity: .85; }
+  .entry + .entry { margin-top: 22px; padding-top: 18px; border-top: 1px dashed var(--line); }
+  .entry-head { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; }
+  .entry-title { flex: 1; font-size: 18px; font-weight: 600; line-height: 1.45; }
+  .chev { width: 18px; height: 18px; color: var(--muted); margin-top: 4px; flex: none; transition: transform .2s; }
+  .entry.open .chev { transform: rotate(180deg); }
+  .meta { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .highlight { margin: 10px 0 8px; font-size: 17px; font-weight: 600; line-height: 1.5; color: var(--green); }
+  .highlight span { background: linear-gradient(transparent 62%, var(--green-soft) 62%); }
+  .content { color: var(--text-2); font-size: 15px; line-height: 1.85; white-space: pre-wrap; word-break: break-word; }
+  .content.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .content q { quotes: none; color: var(--green); font-weight: 600; }
+  .tags { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { font-size: 12px; color: var(--text-2); background: var(--surface); border-radius: 999px; padding: 3px 10px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { font-size: 13px; color: var(--text-2); background: var(--surface); border-radius: 999px; padding: 7px 12px; }
+  .chip.green { color: var(--bg); background: var(--green); font-weight: 600; }
+  .seg { display: inline-flex; background: var(--surface); border-radius: 999px; padding: 3px; }
+  .seg button { font-size: 12px; padding: 5px 10px; border-radius: 999px; color: var(--muted); }
+  .seg button.on { background: var(--surface-2); color: var(--text); }
+
+  /* 照片拼貼：1 張全寬；2 張並排；3 張以上 1 大 2 小（+N） */
+  .collage { margin-top: 14px; display: grid; gap: 6px; border-radius: var(--radius); overflow: hidden; }
+  .collage .ph { background: var(--surface-2) center / cover no-repeat; position: relative; }
+  .collage.n1 { grid-template-columns: 1fr; }
+  .collage.n1 .ph { aspect-ratio: 4 / 3; }
+  .collage.n2 { grid-template-columns: 1fr 1fr; }
+  .collage.n2 .ph { aspect-ratio: 3 / 4; }
+  .collage.n3 { grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 3 / 2; }
+  .collage.n3 .ph:first-child { grid-row: 1 / 3; }
+  .collage .more { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; font-size: 20px; font-weight: 600; color: #fff; }
+  .strip { display: flex; gap: 6px; overflow-x: auto; margin-top: 6px; }
+  .strip .ph { flex: none; width: 76px; height: 76px; border-radius: 10px; background: var(--surface-2) center / cover; }
+
+  .empty-title { font-size: 18px; color: var(--text-2); }
+  .empty-sub { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .cta { display: flex; align-items: center; gap: 18px; margin-top: 18px; }
+  .talk { display: inline-flex; align-items: center; gap: 10px; background: var(--surface); border-radius: 999px; padding: 6px 18px 6px 6px; font-weight: 600; }
+  .talk i { width: 34px; height: 34px; border-radius: 50%; background: var(--green-strong); color: var(--bg); display: grid; place-items: center; font-style: normal; font-size: 20px; }
+  .backfill { color: var(--muted); font-size: 14px; }
+  .pending { font-size: 14px; color: var(--text-2); }
+
+  /* ---- 聊天 ---- */
+  .chatbar { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; gap: 8px; }
+  .chat-date { font-size: 15px; color: var(--text-2); }
+  .chat-date b { color: var(--date); font-size: 20px; margin-right: 6px; }
+  .banner { background: var(--surface); color: var(--text-2); font-size: 13px; line-height: 1.6; border-radius: 12px; padding: 10px 12px; margin: 6px 0 4px; }
+  .msgs { padding: 8px 16px 150px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 80%; font-size: 15px; line-height: 1.6; padding: 9px 13px; border-radius: 18px; white-space: pre-wrap; word-break: break-word; }
+  .msg.ai { align-self: flex-start; background: var(--surface); border-bottom-left-radius: 6px; }
+  .msg.user { align-self: flex-end; background: #35503E; border-bottom-right-radius: 6px; }
+  .msg.photo { padding: 0; overflow: hidden; width: 180px; height: 180px; background: var(--surface-2) center / cover; }
+  .msg-time { font-size: 11px; color: var(--muted); align-self: center; }
+  .typing { align-self: flex-start; color: var(--muted); font-size: 14px; padding: 4px 6px; }
+  .composer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; z-index: 15; }
+  .composer textarea { flex: 1; resize: none; max-height: 120px; min-height: 40px; background: var(--surface); color: var(--text); border: 0; border-radius: 20px; padding: 10px 14px; font: inherit; font-size: 15px; line-height: 1.4; outline: none; }
+  .composer .round { flex: none; }
+  .send { background: var(--green-strong) !important; color: var(--bg) !important; }
+  .chat-empty { text-align: center; color: var(--muted); font-size: 14px; margin-top: 40px; line-height: 1.8; }
+
+  /* ---- 其他 ---- */
+  .boot { padding: 80px 24px; text-align: center; color: var(--muted); }
+  .error { color: var(--danger); }
+  .btn { margin-top: 14px; background: var(--surface); border-radius: 999px; padding: 8px 18px; }
+  .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: #3A3834; color: var(--text); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 50; max-width: 86%; text-align: center; }
+  .busy { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 60; display: grid; place-items: center; color: var(--text); font-size: 15px; }
+  .viewer { position: fixed; inset: 0; background: rgba(0,0,0,.92); z-index: 70; display: grid; place-items: center; }
+  .viewer img { max-width: 100%; max-height: 100%; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 40; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; background: var(--surface); border-radius: 18px 18px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); }
+  .sheet h3 { margin: 0 0 12px; font-size: 16px; }
+  .sheet a, .sheet .row { display: block; color: var(--text); text-decoration: none; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 15px; width: 100%; text-align: left; }
+  .sheet input[type=date] { width: 100%; background: var(--surface-2); color: var(--text); border: 0; border-radius: 10px; padding: 10px; font: inherit; margin-bottom: 12px; }
+  /* ---- 月曆固定、精簡列表、AI 回應 ---- */
+  .top.static { position: static; }
+  .top.static ~ main .day { scroll-margin-top: 12px; }
+  .pinbar { display: flex; justify-content: flex-end; margin-top: 6px; }
+  .pin { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); padding: 4px 2px; }
+  .pin svg { width: 16px; height: 16px; }
+  .pin.on { color: var(--green); }
+  .row { display: grid; grid-template-columns: 52px 1fr 20px; gap: 12px; align-items: start; width: 100%; text-align: left; }
+  .row + .row, .row + .entry, .entry + .row { margin-top: 18px; }
+  .row-thumb { width: 52px; height: 52px; border-radius: 8px; background: var(--surface-2) center / cover; display: grid; place-items: center; color: var(--muted); font-size: 20px; }
+  .row-title { font-size: 17px; font-weight: 600; line-height: 1.4; }
+  .row-sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
+  .row-line { grid-column: 1 / 4; font-size: 15px; color: var(--text-2); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .row .chev { margin-top: 14px; }
+  .ai-note { margin-top: 12px; border-left: 3px solid var(--green-strong); padding: 2px 0 2px 12px; }
+  .row .ai-note { grid-column: 1 / 4; margin-top: 0; }
+  .ai-note b { display: block; font-size: 13px; color: var(--green); margin-bottom: 2px; }
+  .ai-note span { font-size: 15px; color: var(--text); line-height: 1.6; }
+
+  /* ---- 搜尋 ---- */
+  .topbar-right { display: flex; gap: 8px; }
+  .searchbar { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; }
+  .search-box { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--surface); border-radius: 999px; padding: 0 14px; height: 42px; }
+  .search-box svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
+  .search-box input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 15px; }
+  .search-box input::placeholder { color: var(--muted); }
+  .search-cancel { color: var(--text-2); font-size: 15px; }
+  .filters { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
+  .filters::-webkit-scrollbar { display: none; }
+  .filters .chip { flex: none; }
+  .filters .chip.on { background: var(--green); color: var(--bg); font-weight: 600; }
+  .search-info { font-size: 13px; color: var(--muted); padding: 2px 0 4px; }
+  mark { background: rgba(205, 174, 142, 0.32); color: var(--text); border-radius: 3px; padding: 0 1px; }
+  .loadmore { display: block; margin: 18px auto 0; }
+  .day-date small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .version { text-align: center; color: var(--muted); font-size: 12px; margin: 24px 0; }
+</style>
+</head>
+<body>
+
+<div id="boot" class="boot">載入中…</div>
+
+<div id="app" hidden>
+  <div class="top">
+    <div class="topbar">
+      <button class="round" id="btnSettings" aria-label="更多">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <div class="tabs" role="tablist">
+        <button class="tab" data-tab="chat" role="tab">聊天</button>
+        <button class="tab on" data-tab="records" role="tab">記錄</button>
+      </div>
+      <div class="topbar-right">
+        <button class="round" id="btnSearch" aria-label="搜尋日記">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        </button>
+        <button class="round" id="btnCalendar" aria-label="月曆">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 記錄頁的月份與週列 -->
+    <div id="recordsHead">
+      <div class="monthbar">
+        <button class="month-title" id="monthTitle">
+          <b id="mTitle">12月</b><span id="yTitle">2026</span>
+          <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 15l6-6 6 6"/></svg>
+        </button>
+        <div class="month-right">
+          <span class="pill" id="monthCount">日記 0 篇</span>
+          <button class="nav" id="prevBtn" aria-label="上一週">‹</button>
+          <button class="nav" id="nextBtn" aria-label="下一週">›</button>
+        </div>
+      </div>
+      <div class="weekdays"><div>週一</div><div>週二</div><div>週三</div><div>週四</div><div>週五</div><div>週六</div><div>週日</div></div>
+      <div class="week" id="week"></div>
+      <div class="grid" id="grid" hidden></div>
+      <div class="pinbar" id="pinbar" hidden>
+        <button class="pin" id="btnPin">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M15 4l5 5-3 1-3 3 .5 4.5L13 19l-3-3-5 5M10 16l-2-2M13 19l-8-8 1.5-1.5L11 10l3-3 1-3z"/></svg>
+          <span id="pinText">固定</span>
+        </button>
+      </div>
+      <div class="handle"></div>
+      <div class="sep"></div>
+    </div>
+
+    <!-- 搜尋 -->
+    <div id="searchHead" hidden>
+      <div class="searchbar">
+        <label class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+          <input id="q" type="search" enterkeyhint="search" maxlength="50" placeholder="搜尋日記：地點、人、吃了什麼…">
+        </label>
+        <button class="search-cancel" id="searchCancel">取消</button>
+      </div>
+      <div class="filters" id="filters"></div>
+    </div>
+
+    <!-- 聊天頁的日期 -->
+    <div id="chatHead" hidden>
+      <div class="chatbar">
+        <div class="chat-date" id="chatDate"></div>
+        <button class="chip" id="chatCompose">✨ 整理這天</button>
+      </div>
+      <div class="banner" id="chatBanner" hidden></div>
+    </div>
+  </div>
+
+  <main id="records"></main>
+
+  <main id="search" hidden></main>
+
+  <section id="chat" hidden>
+    <div class="msgs" id="msgs"></div>
+    <div class="composer">
+      <button class="round" id="btnPhoto" aria-label="傳照片">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="15" rx="3"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5-8 8"/></svg>
+      </button>
+      <textarea id="input" rows="1" placeholder="今天發生了什麼？"></textarea>
+      <button class="round send" id="btnSend" aria-label="送出">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+      <input type="file" id="file" accept="image/*" multiple hidden>
+    </div>
+  </section>
+
+  <footer class="version" id="version">版本 2026-12-13c 記錄頁（聊天式日記＋搜尋＋固定月曆）</footer>
+</div>
+
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+  // ===== 設定區（只放公開資訊）=====
+  const CONFIG = {
+    // 沿用圖文選單「看日記」的 LIFF app（Endpoint 改成 journal.html，2026-12-13）；舊的 diary.html 不再有入口
+    LIFF_ID: "2012731001-gRUFYvRt",
+    MANAGE_LIFF_ID: "2012731001-v2KgwCNk",  // 記帳管理頁（日記編輯）
+    API_URL: "https://script.google.com/macros/s/AKfycbydOFXSiDdT5RAbLBGi97XF7U_zEtYxRRo4_FSWtsYkfHfO8mzaxpm1t_f8M1klsLiyuQ/exec"
+  };
+  // =================================
+
+  const QS = new URLSearchParams(location.search);
+  const MOCK = QS.get("mock") === "1";
+  const WD = ["日", "一", "二", "三", "四", "五", "六"];
+  const $ = function (id) { return document.getElementById(id); };
+
+  const state = {
+    tab: "records",
+    today: "",            // 聊天日（凌晨 3 點前算前一天，以伺服器為準）
+    month: "",            // yyyy-MM
+    weekStart: "",        // 週一 yyyy-MM-dd
+    selected: "",         // 選中的日期
+    gridOpen: false,
+    pinned: (function () { try { return localStorage.getItem("journal_pin") === "1"; } catch (e) { return false; } })(),
+    months: {},           // month → journal_month 資料
+    photos: {},           // photo_id → thumb data URL
+    full: {},             // photo_id → 原圖 data URL
+    open: {},             // diary id → 是否展開
+    chatDate: "",
+    chatRows: []
+  };
+
+  // ---------- 日期工具 ----------
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function toKey(d) { return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()); }
+  function fromKey(k) { const p = k.split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); }
+  function addDays(k, n) { const d = fromKey(k); d.setUTCDate(d.getUTCDate() + n); return toKey(d); }
+  function mondayOf(k) { const d = fromKey(k); const w = (d.getUTCDay() + 6) % 7; return addDays(k, -w); }
+  function localChatDay() {
+    // 伺服器回覆前的暫定值：台北時間減 3 小時
+    const s = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" })
+      .format(new Date(Date.now() - 3 * 3600 * 1000));
+    return s;
+  }
+  function weekday(k) { return WD[fromKey(k).getUTCDay()]; }
+  function dayNum(k) { return Number(k.slice(8, 10)); }
+  function mdLabel(k) { return Number(k.slice(5, 7)) + "/" + dayNum(k) + "（" + weekday(k) + "）"; }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  // 內文：金句（quotes）上色；先找位置再逐段跳脫
+  function renderContent(text, quotes, keyword) {
+    const raw = String(text || "");
+    if (keyword) return markKeyword(raw, keyword);
+    const list = (quotes || []).filter(Boolean).sort(function (a, b) { return b.length - a.length; });
+    if (!list.length) return esc(raw);
+    let out = "", i = 0;
+    while (i < raw.length) {
+      let hit = null, at = raw.length;
+      list.forEach(function (q) {
+        const j = raw.indexOf(q, i);
+        if (j >= 0 && (j < at || (j === at && q.length > hit.length))) { at = j; hit = q; }
+      });
+      if (!hit) { out += esc(raw.slice(i)); break; }
+      out += esc(raw.slice(i, at)) + "<q>" + esc(hit) + "</q>";
+      i = at + hit.length;
+    }
+    return out;
+  }
+
+  // 搜尋關鍵字標亮（不分大小寫）
+  function markKeyword(text, keyword) {
+    const raw = String(text || "");
+    if (!keyword) return esc(raw);
+    const lower = raw.toLowerCase(), key = keyword.toLowerCase();
+    let out = "", i = 0, j;
+    while ((j = lower.indexOf(key, i)) >= 0) {
+      out += esc(raw.slice(i, j)) + "<mark>" + esc(raw.slice(j, j + key.length)) + "</mark>";
+      i = j + key.length;
+    }
+    return out + esc(raw.slice(i));
+  }
+
+  function toast(msg) {
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(function () { el.remove(); }, 2600);
+  }
+
+  function busy(label) {
+    const el = document.createElement("div");
+    el.className = "busy";
+    el.textContent = label || "處理中…";
+    document.body.appendChild(el);
+    return function () { el.remove(); };
+  }
+
+  function requestId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+
+  // ---------- API ----------
+  async function apiGet(action, params) {
+    if (MOCK) return mockApi(action, params || {});
+    const idToken = liff.getIDToken();
+    if (!idToken) return { ok: false, error: { code: "AUTH_EXPIRED", message: "登入已過期" } };
+    const q = new URLSearchParams(Object.assign({ action: action, idToken: idToken }, params || {}));
+    const res = await fetch(CONFIG.API_URL + "?" + q.toString());
+    return res.json();
+  }
+
+  async function apiPost(action, body) {
+    if (MOCK) return mockApi(action, body || {});
+    const idToken = liff.getIDToken();
+    if (!idToken) return { ok: false, error: { code: "AUTH_EXPIRED", message: "登入已過期" } };
+    const res = await fetch(CONFIG.API_URL + "?api=liff", {
+      method: "POST",
+      body: JSON.stringify(Object.assign({ action: action, idToken: idToken, request_id: requestId() }, body || {}))
+    });
+    return res.json();
+  }
+
+  function handleAuthError(result) {
+    const code = result && result.error && result.error.code;
+    if (code !== "AUTH_EXPIRED" && code !== "AUTH_INVALID") return false;
+    let tried = null;
+    try { tried = sessionStorage.getItem("liff_relogin"); } catch (e) { /* 忽略 */ }
+    if (tried === "1") { fatal("登入已過期，請關閉後從 LINE 重新開啟"); return true; }
+    try { sessionStorage.setItem("liff_relogin", "1"); } catch (e) { /* 忽略 */ }
+    liff.logout();
+    liff.login({ redirectUri: location.href });
+    return true;
+  }
+
+  function errMsg(r) { return (r && r.error && r.error.message) || "發生錯誤，請稍後再試"; }
+
+  function fatal(message) {
+    $("app").hidden = true;
+    $("boot").hidden = false;
+    $("boot").innerHTML = '<p class="error">' + esc(message) + '</p><button class="btn" onclick="location.reload()">重新載入</button>';
+  }
+
+  // ---------- 資料 ----------
+  async function loadMonth(month, force) {
+    if (state.months[month] && !force) return state.months[month];
+    const r = await apiGet("journal_month", { month: month });
+    if (!r.ok) {
+      if (handleAuthError(r)) throw new Error("auth");
+      throw new Error(errMsg(r));
+    }
+    state.months[month] = r.data;
+    if (r.data.today) state.today = r.data.today;
+    return r.data;
+  }
+
+  function diariesOf(date) {
+    const m = state.months[date.slice(0, 7)];
+    if (!m) return [];
+    return m.diaries.filter(function (d) { return d.date === date; })
+      .sort(function (a, b) {
+        // 自己的聊天日記排前面
+        const sa = (a.mine ? 0 : 2) + (a.source === "chat" ? 0 : 1);
+        const sb = (b.mine ? 0 : 2) + (b.source === "chat" ? 0 : 1);
+        return sa - sb;
+      });
+  }
+
+  function pendingOf(date) {
+    const m = state.months[date.slice(0, 7)];
+    return m ? (m.pending || []).find(function (p) { return p.date === date; }) : null;
+  }
+
+  function coverOf(date) {
+    const list = diariesOf(date);
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].photos && list[i].photos.length) return list[i].photos[0];
+    }
+    return "";
+  }
+
+  // 縮圖：一次最多 12 張
+  async function loadThumbs(ids) {
+    const need = ids.filter(function (id) { return id && !(id in state.photos); });
+    for (let i = 0; i < need.length; i += 12) {
+      const chunk = need.slice(i, i + 12);
+      chunk.forEach(function (id) { state.photos[id] = ""; });
+      try {
+        const r = await apiGet("journal_photos", { ids: chunk.join(","), size: "thumb" });
+        if (r.ok) Object.assign(state.photos, r.data.photos || {});
+      } catch (e) { /* 灰框 */ }
+      paintPhotos();
+    }
+  }
+
+  async function loadFull(id) {
+    if (state.full[id]) return state.full[id];
+    const r = await apiGet("journal_photos", { ids: id, size: "full" });
+    if (r.ok && r.data.photos && r.data.photos[id]) {
+      state.full[id] = r.data.photos[id];
+      return state.full[id];
+    }
+    return state.photos[id] || "";
+  }
+
+  // 已載入的圖填進畫面（data-photo 元素）；拼貼大格在畫面上時換原圖
+  function paintPhotos() {
+    document.querySelectorAll("[data-photo]").forEach(function (el) {
+      const id = el.getAttribute("data-photo");
+      const src = state.full[id] || state.photos[id];
+      if (src && el.getAttribute("data-src") !== src) {
+        el.style.backgroundImage = 'url("' + src + '")';
+        el.setAttribute("data-src", src);
+        el.classList.add("photo");
+      }
+    });
+  }
+
+  const bigObserver = "IntersectionObserver" in window
+    ? new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (!en.isIntersecting) return;
+          bigObserver.unobserve(en.target);
+          const id = en.target.getAttribute("data-photo");
+          loadFull(id).then(paintPhotos);
+        });
+      }, { rootMargin: "200px" })
+    : null;
+
+  // ---------- 記錄頁：月份、週列 ----------
+  function renderHead() {
+    const ref = state.gridOpen ? state.month + "-01" : state.weekStart;
+    const shownMonth = state.gridOpen ? state.month : (state.selected || ref).slice(0, 7);
+    $("mTitle").textContent = Number(shownMonth.slice(5, 7)) + "月";
+    $("yTitle").textContent = shownMonth.slice(0, 4);
+    $("monthTitle").classList.toggle("open", state.gridOpen);
+    const m = state.months[shownMonth];
+    const count = m ? m.diaries.length : 0;
+    $("monthCount").textContent = Number(shownMonth.slice(5, 7)) + "月 日記 " + count + " 篇";
+
+    $("week").hidden = state.gridOpen;
+    $("grid").hidden = !state.gridOpen;
+    $("pinbar").hidden = !state.gridOpen;
+    $("btnPin").classList.toggle("on", state.pinned);
+    $("pinText").textContent = state.pinned ? "已固定" : "固定";
+    // 月曆展開時整塊很高：不黏在上方，跟著列表捲走
+    document.querySelector(".top").classList.toggle("static", state.gridOpen);
+
+    if (state.gridOpen) {
+      const first = state.month + "-01";
+      const start = mondayOf(first);
+      let html = "";
+      for (let k = start; ; k = addDays(k, 1)) {
+        if (k.slice(0, 7) > state.month && (fromKey(k).getUTCDay() === 1)) break;
+        html += cellHtml(k, k.slice(0, 7) !== state.month);
+      }
+      $("grid").innerHTML = html;
+      $("nextBtn").disabled = state.month >= state.today.slice(0, 7);
+    } else {
+      let html = "";
+      for (let i = 0; i < 7; i++) html += cellHtml(addDays(state.weekStart, i), false);
+      $("week").innerHTML = html;
+      $("nextBtn").disabled = addDays(state.weekStart, 7) > state.today;
+    }
+
+    const ids = [];
+    document.querySelectorAll(".top [data-photo]").forEach(function (el) { ids.push(el.getAttribute("data-photo")); });
+    paintPhotos();
+    loadThumbs(ids);
+  }
+
+  function cellHtml(k, out) {
+    const cover = coverOf(k);
+    const has = diariesOf(k).length > 0;
+    const cls = ["cell"];
+    if (out) cls.push("out");
+    if (has) cls.push("has");
+    if (!has && pendingOf(k)) cls.push("dot");
+    if (k === state.today) cls.push("today");
+    if (k > state.today) cls.push("future");
+    if (k === state.selected) cls.push("sel");
+    return '<button class="' + cls.join(" ") + '" data-day="' + k + '"' +
+      (cover ? ' data-photo="' + esc(cover) + '"' : "") + ">" +
+      '<span class="num">' + dayNum(k) + "</span></button>";
+  }
+
+  // ---------- 記錄頁：每天 ----------
+  function renderDays() {
+    const days = [];
+    if (state.gridOpen) {
+      // 月曆展開：整個月、精簡列表（點一列展開成完整日記）
+      const last = new Date(Date.UTC(Number(state.month.slice(0, 4)), Number(state.month.slice(5, 7)), 0)).getUTCDate();
+      for (let d = 1; d <= last; d++) {
+        const k = state.month + "-" + pad(d);
+        if (k > state.today) break;
+        if (diariesOf(k).length || pendingOf(k) || k === state.today) days.push(k);
+      }
+      if (!days.length) {
+        $("records").innerHTML = '<div class="day"><div></div><div><div class="empty-sub">這個月還沒有日記</div>' + ctaHtml() + "</div></div>";
+        return;
+      }
+    } else {
+      const start = state.weekStart;
+      for (let i = 0; i < 7; i++) {
+        const k = addDays(start, i);
+        if (k > state.today) break;
+        if (diariesOf(k).length || pendingOf(k) || k === state.today || k === state.selected) days.push(k);
+      }
+    }
+    if (!days.length) {
+      $("records").innerHTML = '<div class="day"><div></div><div><div class="empty-sub">這週還沒有日記</div>' + ctaHtml() + "</div></div>";
+      return;
+    }
+    $("records").innerHTML = days.map(dayHtml).join("");
+    paintPhotos();
+    const ids = [];
+    $("records").querySelectorAll("[data-photo]").forEach(function (el) { ids.push(el.getAttribute("data-photo")); });
+    loadThumbs(ids);
+    if (bigObserver) $("records").querySelectorAll(".collage .ph.big").forEach(function (el) { bigObserver.observe(el); });
+  }
+
+  function ctaHtml() {
+    return '<div class="cta"><button class="talk" data-act="talk"><i>✳︎</i>聊聊</button>' +
+      '<button class="backfill" data-act="backfill">＋ 補寫過去的日子</button></div>';
+  }
+
+  function dayHtml(k) {
+    const list = diariesOf(k);
+    const pend = pendingOf(k);
+    let body = "";
+    if (list.length) {
+      body = list.map(function (d) { return state.gridOpen && !state.open[d.id] ? rowHtml(d) : entryHtml(d); }).join("");
+      if (pend && !list.some(function (d) { return d.mine && d.source === "chat"; })) body += pendingHtml(k, pend);
+    } else if (pend) {
+      body = pendingHtml(k, pend);
+    } else {
+      body = '<div class="empty-title">' + (k === state.today ? "今天還沒有故事" : "這天沒有日記") + "</div>" +
+        '<div class="empty-sub">' + (k === state.today ? "一天過去後，會在這裡整理成一篇文字" : "可以補寫那天發生的事") + "</div>" +
+        (k === state.today ? ctaHtml() : '<div class="actions"><button class="chip" data-act="write" data-date="' + k + '">✏️ 補寫這天</button></div>');
+    }
+    return '<section class="day" id="d-' + k + '">' +
+      '<div class="day-date"><b>' + dayNum(k) + "</b><span>週" + weekday(k) + "</span></div>" +
+      "<div>" + body + "</div></section>";
+  }
+
+  // 精簡一列：封面、標題、副標、一句摘要、AI 回應
+  function rowHtml(d) {
+    const title = d.title || d.summary || (Array.from(d.content || "").slice(0, 18).join("") + "…");
+    const sub = [];
+    if (!d.mine) sub.push(esc(d.author));
+    if (d.event) sub.push(esc(d.event.name) + (d.event.day > 0 ? " 第 " + d.event.day + " 天" : ""));
+    sub.push(d.scope === "personal" ? "🔒 私人" : "家庭");
+    if (d.photos && d.photos.length) sub.push(d.photos.length + " 張照片");
+    const line = d.highlight || d.summary || d.content;
+    return '<button class="row" data-act="toggle-row" data-id="' + esc(d.id) + '">' +
+      (d.photos && d.photos.length
+        ? '<span class="row-thumb" data-photo="' + esc(d.photos[0]) + '"></span>'
+        : '<span class="row-thumb">' + (d.source === "chat" ? "💬" : "📔") + "</span>") +
+      '<span><span class="row-title" style="display:block">' + esc(title) + '</span><span class="row-sub" style="display:block">' + sub.join("・") + "</span></span>" +
+      '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>' +
+      '<span class="row-line">' + esc(line) + "</span>" +
+      aiNoteHtml(d) +
+      "</button>";
+  }
+
+  function aiNoteHtml(d) {
+    return d.ai_note ? '<span class="ai-note" style="display:block"><b>日記夥伴</b><span>' + esc(d.ai_note) + "</span></span>" : "";
+  }
+
+  function pendingHtml(k, pend) {
+    return '<div class="entry"><div class="pending">💬 ' + (k === state.today ? "今天" : "這天") + "聊了 " + pend.messages + " 則，還沒整理成日記</div>" +
+      '<div class="actions"><button class="chip green" data-act="compose" data-date="' + k + '">✨ 現在整理</button>' +
+      '<button class="chip" data-act="write" data-date="' + k + '">💬 看聊天</button></div></div>';
+  }
+
+  function entryHtml(d, keyword, inSearch) {
+    keyword = typeof keyword === "string" ? keyword : "";
+    const open = !!state.open[(inSearch ? "s:" : "") + d.id];
+    const isChat = d.source === "chat";
+    const title = d.title || d.summary || (Array.from(d.content || "").slice(0, 18).join("") + "…");
+    const meta = [];
+    if (!d.mine) meta.push(esc(d.author));
+    if (d.event) meta.push(esc(d.event.name) + (d.event.day > 0 ? " 第 " + d.event.day + " 天" : ""));
+    meta.push(d.scope === "personal" ? "🔒 私人" : "家庭");
+    if (!isChat) meta.push("文字日記");
+
+    let html = '<article class="entry' + (open ? " open" : "") + '" data-id="' + esc(d.id) + '">' +
+      '<button class="entry-head" data-act="toggle"><span class="entry-title">' + markKeyword(title, keyword) + "</span>" +
+      '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>' +
+      '<div class="meta">' + meta.join("・") + "</div>";
+
+    if (d.highlight) html += '<div class="highlight"><span>' + markKeyword(d.highlight, keyword) + "</span></div>";
+    // 搜尋時沒展開：從第一個符合的字前面一點開始顯示，避免被折疊藏起來
+    let content = d.content || "";
+    if (keyword && !open) {
+      const at = content.toLowerCase().indexOf(keyword.toLowerCase());
+      if (at > 40) content = "…" + content.slice(at - 30);
+    }
+    html += '<div class="content' + (open ? "" : " clamp") + '">' + renderContent(content, d.quotes, keyword) + "</div>";
+    if (!keyword) html += aiNoteHtml(d);
+    html += collageHtml(d.photos || [], open);
+
+    if (open) {
+      if (d.tags && d.tags.length) html += '<div class="tags">' + d.tags.map(function (t) { return "<span>" + markKeyword(t, keyword) + "</span>"; }).join("") + "</div>";
+      const acts = [];
+      if (d.mine) {
+        acts.push('<span class="seg"><button data-act="scope" data-scope="family" class="' + (d.scope === "family" ? "on" : "") + '">家庭</button>' +
+          '<button data-act="scope" data-scope="personal" class="' + (d.scope === "personal" ? "on" : "") + '">私人</button></span>');
+        if (isChat) acts.push('<button class="chip" data-act="recompose" data-date="' + d.date + '">✨ 重新整理</button>');
+        if (isChat) acts.push('<button class="chip" data-act="write" data-date="' + d.date + '">💬 看聊天</button>');
+      }
+      if ((d.can_edit || d.can_append) && CONFIG.MANAGE_LIFF_ID) {
+        acts.push('<a class="chip" style="text-decoration:none" href="https://liff.line.me/' + CONFIG.MANAGE_LIFF_ID + "?view=diary&id=" + encodeURIComponent(d.id) + '">' + (d.can_edit ? "✏️ 編輯文字" : "➕ 補充") + "</a>");
+      }
+      if (acts.length) html += '<div class="actions">' + acts.join("") + "</div>";
+    }
+    return html + "</article>";
+  }
+
+  function collageHtml(ids, open) {
+    if (!ids.length) return "";
+    const n = Math.min(ids.length, 3);
+    let html = '<div class="collage n' + n + '">';
+    ids.slice(0, 3).forEach(function (id, i) {
+      html += '<div class="ph' + (i === 0 ? " big" : "") + '" data-photo="' + esc(id) + '" data-act="view">' +
+        (i === 2 && ids.length > 3 && !open ? '<div class="more">+' + (ids.length - 3) + "</div>" : "") + "</div>";
+    });
+    html += "</div>";
+    if (open && ids.length > 3) {
+      html += '<div class="strip">' + ids.slice(3).map(function (id) {
+        return '<div class="ph" data-photo="' + esc(id) + '" data-act="view"></div>';
+      }).join("") + "</div>";
+    }
+    return html;
+  }
+
+  // ---------- 記錄頁：操作 ----------
+  async function gotoWeek(weekStart) {
+    state.weekStart = weekStart;
+    const months = [weekStart.slice(0, 7), addDays(weekStart, 6).slice(0, 7)];
+    try {
+      await Promise.all(months.filter(function (m, i) { return months.indexOf(m) === i; }).map(function (m) { return loadMonth(m); }));
+    } catch (e) {
+      if (e.message !== "auth") toast(e.message);
+      return;
+    }
+    if (!state.selected || state.selected < weekStart || state.selected > addDays(weekStart, 6)) {
+      state.selected = addDays(weekStart, 6) <= state.today ? addDays(weekStart, 6) : state.today;
+    }
+    state.month = state.selected.slice(0, 7);
+    renderHead();
+    renderDays();
+  }
+
+  async function gotoMonth(month) {
+    state.month = month;
+    try { await loadMonth(month); } catch (e) { if (e.message !== "auth") toast(e.message); return; }
+    renderHead();
+    renderDays();
+  }
+
+  async function refreshMonth(date) {
+    try { await loadMonth(date.slice(0, 7), true); } catch (e) { return; }
+    renderHead();
+    renderDays();
+  }
+
+  async function composeDay(date, label) {
+    const done = busy(label || "AI 整理中…（約 10～20 秒）");
+    let r;
+    try { r = await apiPost("journal_compose", { date: date }); } finally { done(); }
+    if (!r.ok) { if (!handleAuthError(r)) toast(errMsg(r)); return; }
+    state.open[r.data.diary.id] = true;
+    await refreshMonth(date);
+    toast("整理好了");
+  }
+
+  async function setScope(id, scope) {
+    const r = await apiPost("journal_scope", { id: id, scope: scope });
+    if (!r.ok) { if (!handleAuthError(r)) toast(errMsg(r)); return; }
+    Object.keys(state.months).forEach(function (m) {
+      state.months[m].diaries.forEach(function (d) { if (d.id === id) d.scope = r.data.scope; });
+    });
+    search.items.forEach(function (d) { if (d.id === id) d.scope = r.data.scope; });
+    if (state.tab === "search") renderSearch(); else renderDays();
+    toast(scope === "family" ? "已分享給家人" : "已改成私人");
+  }
+
+  async function viewPhoto(id) {
+    const v = document.createElement("div");
+    v.className = "viewer";
+    v.innerHTML = state.photos[id] ? '<img src="' + state.photos[id] + '" alt="">' : "";
+    v.onclick = function () { v.remove(); };
+    document.body.appendChild(v);
+    const src = await loadFull(id);
+    if (src && v.isConnected) v.innerHTML = '<img src="' + src + '" alt="">';
+  }
+
+  function openSheet(html, bind) {
+    const bg = document.createElement("div");
+    bg.className = "sheet-bg";
+    const sh = document.createElement("div");
+    sh.className = "sheet";
+    sh.innerHTML = html;
+    const close = function () { bg.remove(); sh.remove(); };
+    bg.onclick = close;
+    document.body.appendChild(bg);
+    document.body.appendChild(sh);
+    if (bind) bind(sh, close);
+    return close;
+  }
+
+  function askBackfillDate() {
+    const max = addDays(state.today, -1);
+    openSheet('<h3>補寫哪一天？</h3><input type="date" id="bfDate" max="' + max + '" value="' + max + '">' +
+      '<button class="chip green" id="bfGo" style="width:100%;padding:12px">開始補寫</button>', function (sh, close) {
+      sh.querySelector("#bfGo").onclick = function () {
+        const v = sh.querySelector("#bfDate").value;
+        if (!v || v > state.today) { toast("請選今天以前的日子"); return; }
+        close();
+        openChat(v);
+      };
+    });
+  }
+
+  function openSettings() {
+    const links = [];
+    links.push('<button class="row" data-x="search">🔍 搜尋日記</button>');
+    links.push('<button class="row" data-x="backfill">＋ 補寫過去的日子</button>');
+    links.push('<button class="row" data-x="help">❓ 怎麼用</button>');
+    if (!MOCK && liff.isInClient && liff.isInClient()) links.push('<button class="row" data-x="close">回到 LINE 聊天室</button>');
+    openSheet("<h3>更多</h3>" + links.join(""), function (sh, close) {
+      sh.addEventListener("click", function (e) {
+        const x = e.target.closest("[data-x]");
+        if (!x) return;
+        close();
+        const k = x.getAttribute("data-x");
+        if (k === "backfill") askBackfillDate();
+        if (k === "search") openSearch();
+        if (k === "close") liff.closeWindow();
+        if (k === "help") openSheet("<h3>怎麼用</h3><div class=\"content\">• 白天在「聊天」跟 AI 說今天發生的事，可以傳照片；在 LINE 聊天室打「聊日記」也一樣。\n• 凌晨 3 點會把前一天聊的整理成一篇日記，放在「記錄」。想馬上看可以按「整理」。\n• 整理好的日記預設家人看得到，展開後可以改成私人。\n• 金額請在 LINE 聊天室說才會記帳；這頁打的不會記帳。</div>");
+      });
+    });
+  }
+
+  function onEntryClick(e) {
+    const el = e.target.closest("[data-act]");
+    if (!el) return;
+    const act = el.getAttribute("data-act");
+    const entry = el.closest(".entry");
+    const id = entry && entry.getAttribute("data-id");
+    const inSearch = state.tab === "search";
+    if (act === "toggle-row") { state.open[el.getAttribute("data-id")] = true; renderDays(); return; }
+    if (act === "toggle") {
+      if (inSearch) { state.open["s:" + id] = !state.open["s:" + id]; renderSearch(); }
+      else { state.open[id] = !state.open[id]; renderDays(); }
+    }
+    else if (act === "more") runSearch(true);
+    else if (act === "jump") { closeSearch(); state.selected = el.getAttribute("data-date"); gotoWeek(mondayOf(state.selected)).then(function () { scrollToDay(state.selected); }); }
+    else if (act === "view") viewPhoto(el.getAttribute("data-photo"));
+    else if (act === "talk") openChat(state.today);
+    else if (act === "backfill") askBackfillDate();
+    else if (act === "write") openChat(el.getAttribute("data-date"));
+    else if (act === "compose") composeDay(el.getAttribute("data-date"));
+    else if (act === "recompose") {
+      if (confirm("用聊天紀錄重新整理？手動改過的文字會被蓋掉。")) composeDay(el.getAttribute("data-date"));
+    }
+    else if (act === "scope") setScope(id, el.getAttribute("data-scope"));
+  }
+  $("records").addEventListener("click", onEntryClick);
+  $("search").addEventListener("click", onEntryClick);
+
+  document.querySelector(".top").addEventListener("click", function (e) {
+    const cell = e.target.closest("[data-day]");
+    if (!cell || cell.classList.contains("future") || cell.classList.contains("out")) return;
+    const k = cell.getAttribute("data-day");
+    state.selected = k;
+    if (state.gridOpen && !state.pinned) {
+      state.gridOpen = false;
+      gotoWeek(mondayOf(k)).then(function () { scrollToDay(k); });
+      return;
+    }
+    renderHead();
+    renderDays();
+    scrollToDay(k);
+  });
+
+  function scrollToDay(k) {
+    const el = $("d-" + k);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  $("monthTitle").onclick = function () {
+    state.gridOpen = !state.gridOpen;
+    if (state.gridOpen) {
+      state.month = (state.selected || state.weekStart).slice(0, 7);
+      gotoMonth(state.month);
+    } else {
+      // 收起月曆 = 取消固定，回到週列
+      setPinned(false);
+      const k = state.selected && state.selected.slice(0, 7) === state.month ? state.selected
+        : (state.month === state.today.slice(0, 7) ? state.today : state.month + "-01");
+      state.selected = k;
+      gotoWeek(mondayOf(k));
+    }
+  };
+
+  function setPinned(on) {
+    state.pinned = on;
+    try { localStorage.setItem("journal_pin", on ? "1" : "0"); } catch (e) { /* 忽略 */ }
+  }
+
+  $("btnPin").onclick = function () {
+    setPinned(!state.pinned);
+    renderHead();
+    toast(state.pinned ? "月曆已固定：下次打開也會顯示整個月" : "已取消固定");
+  };
+  $("btnCalendar").onclick = $("monthTitle").onclick;
+  $("prevBtn").onclick = function () {
+    if (state.gridOpen) {
+      const d = fromKey(state.month + "-01"); d.setUTCMonth(d.getUTCMonth() - 1);
+      gotoMonth(toKey(d).slice(0, 7));
+    } else { state.selected = ""; gotoWeek(addDays(state.weekStart, -7)); }
+  };
+  $("nextBtn").onclick = function () {
+    if (state.gridOpen) {
+      const d = fromKey(state.month + "-01"); d.setUTCMonth(d.getUTCMonth() + 1);
+      gotoMonth(toKey(d).slice(0, 7));
+    } else { state.selected = ""; gotoWeek(addDays(state.weekStart, 7)); }
+  };
+  $("btnSettings").onclick = openSettings;
+
+  // ---------- 聊天頁 ----------
+  function setTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll(".tab").forEach(function (t) { t.classList.toggle("on", t.getAttribute("data-tab") === tab); });
+    $("records").hidden = tab !== "records";
+    $("recordsHead").hidden = tab !== "records";
+    $("chat").hidden = tab !== "chat";
+    $("chatHead").hidden = tab !== "chat";
+    $("search").hidden = tab !== "search";
+    $("searchHead").hidden = tab !== "search";
+    $("version").hidden = tab !== "records";
+    document.querySelectorAll(".tab").forEach(function (t) { if (tab === "search") t.classList.toggle("on", t.getAttribute("data-tab") === "records"); });
+    if (tab === "records" && state.chatDirty) {
+      state.chatDirty = false;
+      refreshMonth(state.chatDate || state.today);
+    }
+  }
+
+  document.querySelectorAll(".tab").forEach(function (t) {
+    t.onclick = function () {
+      const tab = t.getAttribute("data-tab");
+      if (tab === "chat") openChat(state.chatDate || state.today); else setTab("records");
+    };
+  });
+
+  async function openChat(date) {
+    state.chatDate = date;
+    setTab("chat");
+    const isToday = date === state.today;
+    $("chatDate").innerHTML = "<b>" + (isToday ? "今天" : "補寫") + "</b>" + esc(mdLabel(date));
+    $("chatBanner").hidden = isToday;
+    $("chatBanner").textContent = "補寫 " + mdLabel(date) + "：把那天的事寫下來、傳照片，AI 不會回話；寫完按右上「整理這天」。";
+    $("input").placeholder = isToday ? "今天發生了什麼？" : "那天發生了什麼？";
+    $("msgs").innerHTML = '<div class="chat-empty">載入中…</div>';
+    const r = await apiGet("journal_chat", { date: date });
+    if (!r.ok) { if (!handleAuthError(r)) $("msgs").innerHTML = '<div class="chat-empty error">' + esc(errMsg(r)) + "</div>"; return; }
+    if (r.data.today) state.today = r.data.today;
+    state.chatRows = r.data.rows || [];
+    renderChat();
+  }
+
+  function renderChat(typing) {
+    const rows = state.chatRows;
+    if (!rows.length && !typing) {
+      $("msgs").innerHTML = '<div class="chat-empty">' + (state.chatDate === state.today
+        ? "想到什麼就說什麼 ☺︎<br>今天去了哪裡、吃了什麼、看到什麼有趣的？"
+        : "寫下那天記得的事，一句一句來就好") + "</div>";
+      return;
+    }
+    let html = "", lastTime = "";
+    rows.forEach(function (m) {
+      if (m.time && m.time.slice(0, 2) !== lastTime.slice(0, 2)) html += '<div class="msg-time">' + esc(m.time) + "</div>";
+      lastTime = m.time || lastTime;
+      if (m.photo) html += '<div class="msg photo ' + m.role + '" data-photo="' + esc(m.photo) + '" data-act="view"></div>';
+      if (m.text) html += '<div class="msg ' + m.role + '">' + esc(m.text) + "</div>";
+    });
+    if (typing) html += '<div class="typing">…</div>';
+    $("msgs").innerHTML = html;
+    paintPhotos();
+    loadThumbs(rows.filter(function (m) { return m.photo; }).map(function (m) { return m.photo; }));
+    window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  $("msgs").addEventListener("click", function (e) {
+    const el = e.target.closest("[data-act=view]");
+    if (el) viewPhoto(el.getAttribute("data-photo"));
+  });
+
+  async function sendText() {
+    const text = $("input").value.trim();
+    if (!text) return;
+    $("input").value = "";
+    autoGrow();
+    state.chatRows.push({ role: "user", text: text, time: "" });
+    const isToday = state.chatDate === state.today;
+    renderChat(isToday);
+    $("btnSend").disabled = true;
+    let r;
+    try { r = await apiPost("journal_chat_send", { date: state.chatDate, text: text }); }
+    catch (e) { r = { ok: false }; }
+    finally { $("btnSend").disabled = false; }
+    if (!r.ok) {
+      state.chatRows.pop();
+      renderChat();
+      $("input").value = text;
+      if (!handleAuthError(r)) toast(errMsg(r));
+      return;
+    }
+    state.chatDirty = true;
+    if (r.data.reply) state.chatRows.push({ role: "ai", text: r.data.reply, time: "" });
+    renderChat();
+  }
+
+  $("btnSend").onclick = sendText;
+  $("input").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(pointer: fine)").matches) {
+      e.preventDefault();
+      sendText();
+    }
+  });
+  function autoGrow() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight) + "px"; }
+  $("input").addEventListener("input", autoGrow);
+
+  $("chatCompose").onclick = function () {
+    composeDay(state.chatDate).then(function () { setTab("records"); state.selected = state.chatDate; gotoWeek(mondayOf(state.chatDate)).then(function () { scrollToDay(state.chatDate); }); });
+  };
+
+  // 照片：前端先縮小（原圖長邊 1600、縮圖 360）再上傳
+  $("btnPhoto").onclick = function () { $("file").click(); };
+  $("file").onchange = async function () {
+    const files = Array.from($("file").files || []).slice(0, 10);
+    $("file").value = "";
+    if (!files.length) return;
+    const done = busy("上傳照片中…");
+    let ok = 0;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        try {
+          const img = await readImage(files[i]);
+          const full = resize(img, 1600, 0.85);
+          const preview = resize(img, 360, 0.72);
+          const r = await apiPost("journal_photo_upload", { date: state.chatDate, image: full, preview: preview });
+          if (!r.ok) { if (!handleAuthError(r)) toast(errMsg(r)); break; }
+          state.photos[r.data.photo_id] = preview;
+          state.chatRows.push({ role: "user", photo: r.data.photo_id, time: "" });
+          ok++;
+        } catch (e) { toast("有一張照片讀不到"); }
+      }
+    } finally { done(); }
+    if (ok) {
+      state.chatDirty = true;
+      renderChat();
+      if (state.chatDate === state.today) toast("照片存好了，晚上整理時會放進日記");
+    }
+  };
+
+  function readImage(file) {
+    return new Promise(function (resolve, reject) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("bad image")); };
+      img.src = url;
+    });
+  }
+
+  function resize(img, max, quality) {
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", quality);
+  }
+
+  // ---------- 搜尋（diary_bootstrap、diaries，LiffDiaryApi.js） ----------
+  const search = { events: null, eventId: "", q: "", offset: 0, items: [], total: 0, hasMore: false, seq: 0, timer: 0, loading: false };
+
+  async function openSearch() {
+    setTab("search");
+    $("q").focus();
+    if (!search.events) {
+      search.events = [];
+      const r = await apiGet("diary_bootstrap", {});
+      if (r.ok) search.events = r.data.events || [];
+      renderFilters();
+    }
+    renderSearch();
+  }
+
+  function closeSearch() {
+    setTab("records");
+  }
+
+  function renderFilters() {
+    const ev = search.events || [];
+    $("filters").innerHTML = ev.length
+      ? ['<button class="chip' + (search.eventId ? "" : " on") + '" data-ev="">全部</button>'].concat(ev.map(function (e) {
+          return '<button class="chip' + (search.eventId === e.event_id ? " on" : "") + '" data-ev="' + esc(e.event_id) + '">' + esc(e.name) + "</button>";
+        })).join("")
+      : "";
+    $("filters").hidden = !ev.length;
+  }
+
+  $("filters").addEventListener("click", function (e) {
+    const b = e.target.closest("[data-ev]");
+    if (!b) return;
+    search.eventId = b.getAttribute("data-ev");
+    renderFilters();
+    runSearch(false);
+  });
+
+  $("q").addEventListener("input", function () {
+    clearTimeout(search.timer);
+    search.timer = setTimeout(function () { runSearch(false); }, 450);
+  });
+  $("q").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); clearTimeout(search.timer); $("q").blur(); runSearch(false); }
+  });
+  $("searchCancel").onclick = closeSearch;
+  $("btnSearch").onclick = function () { if (state.tab === "search") closeSearch(); else openSearch(); };
+
+  async function runSearch(more) {
+    const q = $("q").value.trim();
+    if (!more) {
+      search.q = q; search.offset = 0; search.items = []; search.total = 0; search.hasMore = false;
+      if (!q && !search.eventId) { renderSearch(); return; }
+    }
+    const seq = ++search.seq;
+    search.loading = true;
+    renderSearch();
+    const params = { offset: search.offset, limit: 20 };
+    if (search.q) params.q = search.q;
+    if (search.eventId) params.eventId = search.eventId;
+    let r;
+    try { r = await apiGet("diaries", params); } catch (e) { r = { ok: false }; }
+    if (seq !== search.seq) return;
+    search.loading = false;
+    if (!r.ok) { if (!handleAuthError(r)) toast(errMsg(r)); renderSearch(); return; }
+    search.items = search.items.concat(r.data.items || []);
+    search.total = r.data.total || 0;
+    search.hasMore = !!r.data.hasMore;
+    search.offset = search.items.length;
+    renderSearch();
+  }
+
+  function renderSearch() {
+    const box = $("search");
+    if (!search.q && !search.eventId) {
+      box.innerHTML = '<div class="chat-empty">輸入關鍵字找日記，<br>也可以點上面的活動只看那趟旅程</div>';
+      return;
+    }
+    if (!search.items.length) {
+      box.innerHTML = '<div class="chat-empty">' + (search.loading ? "搜尋中…" : "找不到符合的日記") + "</div>";
+      return;
+    }
+    // 依日期分組（新到舊）
+    const groups = [];
+    search.items.forEach(function (d) {
+      const last = groups[groups.length - 1];
+      if (last && last.date === d.date) last.items.push(d); else groups.push({ date: d.date, items: [d] });
+    });
+    const thisYear = state.today.slice(0, 4);
+    let html = '<div class="search-info">找到 ' + search.total + " 篇</div>";
+    html += groups.map(function (g) {
+      return '<section class="day">' +
+        '<button class="day-date" data-act="jump" data-date="' + g.date + '" style="text-align:left"><b>' + dayNum(g.date) + "</b><span>週" + weekday(g.date) + "</span>" +
+        "<small>" + (g.date.slice(0, 4) === thisYear ? "" : g.date.slice(0, 4) + "年") + Number(g.date.slice(5, 7)) + "月</small></button>" +
+        "<div>" + g.items.map(function (d) { return entryHtml(d, search.q, true); }).join("") + "</div></section>";
+    }).join("");
+    if (search.hasMore) html += '<button class="chip loadmore" data-act="more">' + (search.loading ? "載入中…" : "載入更多") + "</button>";
+    box.innerHTML = html;
+    paintPhotos();
+    const ids = [];
+    box.querySelectorAll("[data-photo]").forEach(function (el) { ids.push(el.getAttribute("data-photo")); });
+    loadThumbs(ids);
+  }
+
+  // ---------- 啟動 ----------
+  async function main() {
+    if (!MOCK) {
+      if (!CONFIG.LIFF_ID) { fatal("記錄頁還沒設定 LIFF ID"); return; }
+      try { await liff.init({ liffId: CONFIG.LIFF_ID }); }
+      catch (e) { fatal("LIFF 初始化失敗，請確認從 LINE 開啟"); return; }
+      if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+    }
+    state.today = localChatDay();
+    const want = /^\d{4}-\d{2}-\d{2}$/.test(QS.get("date") || "") ? QS.get("date") : "";
+    const target = want && want <= state.today ? want : state.today;
+    state.selected = target;
+    try {
+      await loadMonth(target.slice(0, 7));
+    } catch (e) {
+      if (e.message !== "auth") fatal(e.message);
+      return;
+    }
+    try { sessionStorage.removeItem("liff_relogin"); } catch (e) { /* 忽略 */ }
+    $("boot").hidden = true;
+    $("app").hidden = false;
+    state.selected = target > state.today ? state.today : target;
+    if (want) diariesOf(want).forEach(function (d) { state.open[d.id] = true; });
+    if (state.pinned) state.gridOpen = true;
+    await gotoWeek(mondayOf(state.selected));
+    if (QS.get("tab") === "chat") openChat(state.today);
+    else if (want) scrollToDay(want);
+    else {
+      // 一打開就看到最近一篇（今天還沒有時捲到前一篇有日記的日子）
+      for (let k = state.selected; k >= state.weekStart; k = addDays(k, -1)) {
+        if (diariesOf(k).length) { scrollToDay(k); break; }
+      }
+    }
+  }
+
+  // ---------- 假資料（?mock=1） ----------
+  function mockPhoto(hue, label) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="hsl(' + hue + ',35%,55%)"/><stop offset="1" stop-color="hsl(' + (hue + 40) + ',30%,25%)"/></linearGradient></defs>' +
+      '<rect width="400" height="400" fill="url(#g)"/><circle cx="290" cy="110" r="46" fill="rgba(255,255,255,.35)"/>' +
+      '<text x="24" y="370" font-size="34" fill="rgba(255,255,255,.8)" font-family="sans-serif">' + label + "</text></svg>";
+    return "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg)));
+  }
+
+  const MOCK_DB = (function () {
+    const today = localChatDay();
+    const d = function (n) { return addDays(today, -n); };
+    const diaries = [
+      { id: "m1", date: d(1), author: "我", mine: true, scope: "family", source: "chat",
+        title: "首爾像一部低飽和的電影", highlight: "人們把情緒藏在乾淨的大衣裡",
+        content: "今天突然變冷，路口的凸面鏡映著排隊的人，大家都穿著長大衣。「人們把情緒藏在乾淨的大衣裡」。聽不懂他們在聊什麼，還是有點好奇「他們在交換什麼樣的故事」。\n\n往北村走，先找了間店喝茶。下午經過一棟韓屋，門前的松樹很好看，有種「我就這樣闖進某個遙遠的世界裡」的感覺。後來又逛了一間小書店，買了兩張明信片。",
+        quotes: ["人們把情緒藏在乾淨的大衣裡", "他們在交換什麼樣的故事", "我就這樣闖進某個遙遠的世界裡"], tags: ["首爾", "北村", "茶"],
+        ai_note: "冷天裡你還是停下來看了松樹，這份好奇心很珍貴。",
+        photos: ["p1", "p2", "p3", "p4"], event: { name: "首爾旅行", day: 3 }, can_edit: true, can_append: true },
+      { id: "m2", date: d(2), author: "我", mine: true, scope: "personal", source: "chat",
+        title: "一張紅色的卡片", highlight: "原來被記得是這種感覺",
+        content: "收到一張紅色卡片，上面畫了一顆歪歪的愛心。「原來被記得是這種感覺」。", quotes: ["原來被記得是這種感覺"], tags: ["卡片"],
+        ai_note: "那顆歪歪的愛心，比任何完美的圖案都讓人記得。",
+        photos: ["p5"], event: null, can_edit: true, can_append: true },
+      { id: "m3", date: d(2), author: "小花", mine: false, scope: "family", source: "text",
+        title: "", highlight: "", summary: "帶阿嬤去看醫生",
+        content: "早上帶阿嬤去看醫生，回程買了豆花。", quotes: [], tags: [], photos: [], event: null, can_edit: false, can_append: true },
+      { id: "m4", date: d(3), author: "我", mine: true, scope: "family", source: "chat",
+        title: "地上的心", highlight: "走路時低頭也有好事",
+        content: "在人行道上看到一片心形的落葉。", quotes: [], tags: [], photos: ["p6", "p7"], event: null, can_edit: true, can_append: true },
+      { id: "m5", date: d(4), author: "我", mine: true, scope: "family", source: "chat",
+        title: "聖誕樹提早來了", highlight: "城市開始發光",
+        content: "百貨公司門口的聖誕樹已經亮了。", quotes: [], tags: [], photos: ["p8"], event: null, can_edit: true, can_append: true }
+    ];
+    const photos = {};
+    [["p1", 200, "鏡子"], ["p2", 30, "茶"], ["p3", 120, "松樹"], ["p4", 260, "書店"], ["p5", 0, "卡片"], ["p6", 40, "落葉"], ["p7", 90, "街"], ["p8", 140, "聖誕樹"]]
+      .forEach(function (p) { photos[p[0]] = mockPhoto(p[1], p[2]); });
+    const chats = {};
+    chats[today] = [
+      { role: "user", text: "今天去北村散步，好冷", time: "10:12", photo: "" },
+      { role: "ai", text: "好冷還出門好勇敢！北村哪個角落最讓你想停下來？", time: "10:12", photo: "" },
+      { role: "user", text: "", time: "10:20", photo: "p2" },
+      { role: "ai", text: "這杯茶看起來好暖，是在哪間店喝的？", time: "10:20", photo: "" }
+    ];
+    return { today: today, diaries: diaries, photos: photos, chats: chats };
+  })();
+
+  function mockApi(action, p) {
+    const db = MOCK_DB;
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        if (action === "journal_month") {
+          resolve({ ok: true, data: { month: p.month, today: db.today,
+            diaries: db.diaries.filter(function (d) { return d.date.slice(0, 7) === p.month; }),
+            pending: p.month === db.today.slice(0, 7) ? [{ date: db.today, messages: 2 }] : [], chat_days: [] } });
+        } else if (action === "journal_photos") {
+          const out = {};
+          String(p.ids).split(",").forEach(function (id) { if (db.photos[id]) out[id] = db.photos[id]; });
+          resolve({ ok: true, data: { photos: out } });
+        } else if (action === "journal_chat") {
+          resolve({ ok: true, data: { date: p.date, today: db.today, rows: (db.chats[p.date] || []).slice() } });
+        } else if (action === "journal_chat_send") {
+          (db.chats[p.date] = db.chats[p.date] || []).push({ role: "user", text: p.text, time: "", photo: "" });
+          resolve({ ok: true, data: { date: p.date, reply: p.date === db.today ? "聽起來很有意思，然後呢？" : "", backfill: p.date !== db.today } });
+        } else if (action === "journal_compose") {
+          const diary = { id: "c" + Date.now(), date: p.date, author: "我", mine: true, scope: "family", source: "chat",
+            title: "冷天裡的北村", highlight: "一杯熱茶就夠了", content: "今天去北村散步，好冷。後來喝了「一杯熱茶就夠了」。", quotes: ["一杯熱茶就夠了"],
+            tags: ["北村"], photos: ["p2"], event: null, can_edit: true, can_append: true };
+          db.diaries = db.diaries.filter(function (d) { return !(d.date === p.date && d.mine && d.source === "chat"); }).concat([diary]);
+          resolve({ ok: true, data: { diary: diary } });
+        } else if (action === "diary_bootstrap") {
+          resolve({ ok: true, data: { user: { user_id: "u1", alias: "我" }, events: [{ event_id: "E1", name: "首爾旅行", start_date: "", end_date: "", status: "ended" }, { event_id: "E2", name: "台南小旅行", start_date: "", end_date: "", status: "ended" }] } });
+        } else if (action === "diaries") {
+          const q = String(p.q || "").toLowerCase();
+          const items = db.diaries.filter(function (d) {
+            if (p.eventId && !(d.event && p.eventId === "E1")) return false;
+            return !q || [d.title, d.highlight, d.content, d.summary].concat(d.tags).join(" ").toLowerCase().indexOf(q) >= 0;
+          }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+          resolve({ ok: true, data: { items: items, total: items.length, offset: 0, hasMore: false, day_totals: {} } });
+        } else if (action === "journal_scope") {
+          resolve({ ok: true, data: { id: p.id, scope: p.scope } });
+        } else if (action === "journal_photo_upload") {
+          const id = "u" + Date.now();
+          db.photos[id] = p.preview;
+          resolve({ ok: true, data: { date: p.date, photo_id: id } });
+        } else {
+          resolve({ ok: false, error: { code: "BAD_PARAMS", message: "mock 不支援 " + action } });
+        }
+      }, 150);
+    });
+  }
+
+  main();
+</script>
+</body>
+</html>
